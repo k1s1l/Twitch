@@ -1,11 +1,28 @@
-"""Приложение в браузере. Запуск: python app.py (или двойной клик по Запустить.bat)."""
-import copy
+"""Приложение Clipper. Запуск: Clipper.exe, или python app.py (откроется своё окно, а если не получится — браузер)."""
 import json
 import os
 import queue
 import shutil
+import socket
 import subprocess
 import sys
+
+if getattr(sys, "frozen", False):
+    # В программе без консоли print() и логи некуда писать — пишем в файл рядом с exe.
+    if sys.stdout is None or sys.stderr is None:
+        _log = open(os.path.join(os.path.dirname(sys.executable), "clipper.log"), "a", encoding="utf-8", buffering=1)
+        sys.stdout = sys.stdout or _log
+        sys.stderr = sys.stderr or _log
+    if sys.platform == "win32":
+        # Чтобы FFmpeg и прочие вызовы не открывали мелькающие чёрные окна.
+        _orig_init = subprocess.Popen.__init__
+
+        def _quiet_init(self, *args, **kwargs):
+            if len(args) < 13:
+                kwargs["creationflags"] = kwargs.get("creationflags", 0) | 0x08000000  # CREATE_NO_WINDOW
+            _orig_init(self, *args, **kwargs)
+
+        subprocess.Popen.__init__ = _quiet_init
 import threading
 import time
 import uuid
@@ -20,11 +37,13 @@ from fastapi.staticfiles import StaticFiles
 from clipper import pipeline, twitch
 
 ROOT = pipeline.ROOT
-WEB = ROOT / "web"
+WEB = pipeline.BUNDLE / "web"
 UPLOADS = pipeline.WORK / "uploads"
 JOBS_FILE = pipeline.OUTPUT / "jobs.json"
 PORT = int(os.environ.get("CLIPPER_PORT", "8765"))
+DESKTOP = False
 
+pipeline.ensure_user_files()
 for d in (pipeline.OUTPUT, UPLOADS):
     d.mkdir(parents=True, exist_ok=True)
 pipeline.load_env()
@@ -120,6 +139,7 @@ def status():
         "ffmpeg": bool(shutil.which("ffmpeg")),
         "groq": bool(os.environ.get("GROQ_API_KEY")),
         "banner": (ROOT / pipeline.load_config()["banner"]["path"]).exists(),
+        "desktop": DESKTOP,
         "config": pipeline.load_config(),
     }
 
@@ -251,18 +271,107 @@ def open_folder(body: dict):
     return {"ok": True}
 
 
+@app.post("/api/reveal")
+def reveal(body: dict):
+    """Открывает папку и выделяет в ней готовое видео."""
+    p = (pipeline.OUTPUT / body.get("video", "")).resolve()
+    if not p.exists() or pipeline.OUTPUT.resolve() not in p.parents:
+        raise HTTPException(404)
+    if sys.platform == "win32":
+        subprocess.Popen(["explorer", "/select,", str(p)])
+    else:
+        return open_folder({"folder": p.parent.relative_to(pipeline.OUTPUT).as_posix()})
+    return {"ok": True}
+
+
 app.mount("/media", StaticFiles(directory=pipeline.OUTPUT), name="media")
 app.mount("/", StaticFiles(directory=WEB, html=True), name="web")
 
 
+def free_port(preferred: int) -> int:
+    for port in (preferred, 0):
+        with socket.socket() as sock:
+            try:
+                sock.bind(("127.0.0.1", port))
+                return sock.getsockname()[1]
+            except OSError:
+                continue
+    raise RuntimeError("нет свободного порта")
+
+
+def selftest() -> int:
+    """Проверка собранной программы (используется при сборке на GitHub). Пишет selftest.txt рядом с exe."""
+    lines, ok = [], True
+
+    def check(name, fn):
+        nonlocal ok
+        try:
+            lines.append(f"OK   {name}: {fn() or ''}")
+        except Exception as e:
+            ok = False
+            lines.append(f"FAIL {name}: {e!r}")
+
+    check("web", lambda: (WEB / "index.html").exists() or (_ for _ in ()).throw(FileNotFoundError(WEB)))
+    check("ffmpeg", lambda: shutil.which("ffmpeg") or (_ for _ in ()).throw(FileNotFoundError("ffmpeg")))
+    check("ffprobe", lambda: shutil.which("ffprobe") or (_ for _ in ()).throw(FileNotFoundError("ffprobe")))
+
+    def filters():
+        out = subprocess.run(["ffmpeg", "-hide_banner", "-filters"], capture_output=True, text=True).stdout
+        assert " ass " in out, "нет фильтра ass (субтитры)"
+        return "ass ok"
+    check("ffmpeg filters", filters)
+    check("yt_dlp", lambda: __import__("yt_dlp").version.__version__)
+    check("config", lambda: pipeline.load_config()["layout"])
+
+    def window():
+        import webview  # noqa
+        if sys.platform == "win32":
+            import clr  # noqa  (pythonnet, нужен окну на Windows)
+            from webview.platforms import winforms  # noqa
+        return "ok"
+    check("webview", window)
+
+    (ROOT / "selftest.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print("\n".join(lines))
+    return 0 if ok else 1
+
+
 def main():
+    global DESKTOP
+    if "--selftest" in sys.argv:
+        sys.exit(selftest())
     load_jobs()
     threading.Thread(target=worker, daemon=True).start()
-    url = f"http://127.0.0.1:{PORT}"
+    port = free_port(PORT)
+    url = f"http://127.0.0.1:{port}"
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
     print(f"\n  Clipper запущен: {url}\n  Не закрывай это окно, пока работаешь.\n")
+
+    if not os.environ.get("CLIPPER_BROWSER"):
+        try:
+            import webview  # своё окно программы (на Windows через встроенный Edge WebView2)
+
+            DESKTOP = True
+            threading.Thread(target=server.run, daemon=True).start()
+            for _ in range(100):  # ждём, пока сервер поднимется
+                if server.started:
+                    break
+                time.sleep(0.05)
+            webview.create_window("Clipper", url, width=1400, height=900, min_size=(900, 600),
+                                  background_color="#0e0e12")
+            webview.start(private_mode=False)
+            return  # окно закрыли — программа завершается
+        except Exception as e:
+            DESKTOP = False
+            print(f"Своё окно не открылось ({e}), открываю в браузере.")
+            if server.started:  # сервер уже работает в фоне
+                webbrowser.open(url)
+                threading.Event().wait()
+                return
+
     if not os.environ.get("CLIPPER_NO_BROWSER"):
         threading.Timer(1.2, lambda: webbrowser.open(url)).start()
-    uvicorn.run(app, host="127.0.0.1", port=PORT, log_level="warning")
+    server.run()
 
 
 if __name__ == "__main__":

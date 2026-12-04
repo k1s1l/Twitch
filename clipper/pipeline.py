@@ -4,11 +4,22 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 from clipper import render, subtitles, twitch
 
-ROOT = Path(__file__).resolve().parent.parent
+if getattr(sys, "frozen", False):
+    # Собранная программа (Clipper.exe): встроенные файлы внутри, данные пользователя рядом с exe
+    BUNDLE = Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent))
+    ROOT = Path(sys.executable).resolve().parent
+else:
+    BUNDLE = ROOT = Path(__file__).resolve().parent.parent
+
+# встроенный FFmpeg (в собранной программе лежит в bin/)
+if (BUNDLE / "bin").exists():
+    os.environ["PATH"] = str(BUNDLE / "bin") + os.pathsep + os.environ.get("PATH", "")
+
 CONFIG = ROOT / "config.json"
 OUTPUT = ROOT / "output"
 WORK = ROOT / "work"
@@ -31,6 +42,16 @@ def save_env_key(name: str, value: str):
     lines.append(f"{name}={value.strip()}")
     env.write_text("\n".join(lines) + "\n", encoding="utf-8")
     os.environ[name] = value.strip()
+
+
+def ensure_user_files():
+    """При первом запуске exe кладёт рядом с ним настройки и баннер по умолчанию."""
+    if BUNDLE == ROOT:
+        return
+    if not CONFIG.exists() and (BUNDLE / "config.json").exists():
+        shutil.copy(BUNDLE / "config.json", CONFIG)
+    if not (ROOT / "assets").exists() and (BUNDLE / "assets").exists():
+        shutil.copytree(BUNDLE / "assets", ROOT / "assets")
 
 
 def load_config() -> dict:

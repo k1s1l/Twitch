@@ -1,6 +1,7 @@
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => document.querySelectorAll(s);
 let cfg = null;
+let desktop = false;        // запущено как программа (своё окно), а не в браузере
 let upload = null;          // {upload_id, name, duration}
 let src = "file";
 let topClips = [];          // найденные клипы
@@ -57,6 +58,7 @@ $$("#srcSeg button").forEach((b) => (b.onclick = () => {
 async function loadStatus() {
   const st = await api("/api/status");
   cfg = st.config;
+  desktop = st.desktop;
   const pills = [];
   pills.push(st.ffmpeg ? `<span class="pill ok">FFmpeg</span>` : `<span class="pill bad">FFmpeg не установлен</span>`);
   pills.push(st.groq ? `<span class="pill ok">Субтитры</span>` : `<span class="pill warn click" data-go="settings">Субтитры: нужен ключ</span>`);
@@ -67,6 +69,8 @@ async function loadStatus() {
 }
 
 // ---------- загрузка файла ----------
+// файл, брошенный мимо зоны загрузки, не должен открываться вместо программы
+["dragover", "drop"].forEach((e) => window.addEventListener(e, (ev) => ev.preventDefault()));
 const drop = $("#drop");
 ["dragenter", "dragover"].forEach((e) => drop.addEventListener(e, (ev) => { ev.preventDefault(); drop.classList.add("over"); }));
 ["dragleave", "drop"].forEach((e) => drop.addEventListener(e, (ev) => { ev.preventDefault(); drop.classList.remove("over"); }));
@@ -344,8 +348,8 @@ async function refreshJobs() {
         <div class="acts">
           ${j.status === "done" ? `
             <button class="btn primary" data-a="copy">Копировать описание</button>
-            <a class="btn" href="/media/${encodeURI(j.video)}" download>Скачать</a>
-            <button class="btn" data-a="folder">Папка</button>` : ""}
+            ${desktop ? "" : `<a class="btn" href="/media/${encodeURI(j.video)}" download>Скачать</a>`}
+            <button class="btn" data-a="reveal">Показать файл</button>` : ""}
           ${j.status === "error" ? `<button class="btn" data-a="retry">Повторить</button>` : ""}
           <button class="btn danger" data-a="del">Удалить</button>
         </div>
@@ -358,8 +362,8 @@ async function jobAction(j, a, el) {
     const ta = el.querySelector("textarea");
     try { await navigator.clipboard.writeText(ta.value); } catch { ta.select(); document.execCommand("copy"); }
     toast("Описание скопировано");
-  } else if (a === "folder") {
-    api("/api/open-folder", { json: { folder: j.folder } });
+  } else if (a === "reveal") {
+    api("/api/reveal", { json: { video: j.video } }).catch((e) => toast(e.message, true));
   } else if (a === "retry") {
     await api(`/api/jobs/${j.id}/retry`, { method: "POST" });
     refreshJobs();
