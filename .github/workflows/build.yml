@@ -18,9 +18,9 @@ jobs:
   windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
@@ -69,13 +69,17 @@ jobs:
           $ok = $false
           for ($i = 0; $i -lt 40 -and -not $ok; $i++) {
             Start-Sleep 1
-            try { $s = Invoke-RestMethod http://127.0.0.1:8765/api/status; $ok = $s.ffmpeg } catch {}
+            try { $s = Invoke-RestMethod http://127.0.0.1:8765/api/status; $ok = $s.ffmpeg }
+            catch { Write-Host "status: $($_.Exception.Message) $($_.ErrorDetails.Message)" }
           }
-          Invoke-WebRequest http://127.0.0.1:8765/ -UseBasicParsing | Select-Object StatusCode
+          try { (Invoke-WebRequest http://127.0.0.1:8765/ -UseBasicParsing).StatusCode }
+          catch { Write-Host "index: $($_.Exception.Message) $($_.ErrorDetails.Message)"; $ok = $false }
           Stop-Process $p -Force
           Start-Sleep 1
+          Write-Host "----- clipper.log -----"
+          Get-Content dist\Clipper\clipper.log -ErrorAction SilentlyContinue
           foreach ($x in "config.json","assets","output","work","clipper.log") { Remove-Item "dist\Clipper\$x" -Recurse -Force -ErrorAction SilentlyContinue }
-          if (-not $ok) { throw "server did not start or ffmpeg missing" }
+          if (-not $ok) { throw "server smoke test failed" }
 
       - name: Pack
         shell: pwsh
