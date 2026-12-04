@@ -3,21 +3,24 @@
   "count": 5,
   "min_views": 0,
   "max_duration": 90,
-
   "layout": "blur",
   "split": {
-    "webcam": {"x": 0.0, "y": 0.0, "w": 0.25, "h": 0.30},
-    "webcam_height_share": 0.40,
+    "webcam": {
+      "x": 0.0,
+      "y": 0.0,
+      "w": 0.25,
+      "h": 0.3
+    },
+    "webcam_height_share": 0.4,
     "game_center_x": 0.5
   },
-
   "banner": {
+    "enabled": true,
     "path": "assets/banner.png",
     "position": "top",
     "width": 900,
     "margin": 120
   },
-
   "subtitles": {
     "enabled": true,
     "language": "ru",
@@ -29,7 +32,11 @@
     "position_y": 0.68,
     "uppercase": true
   },
-
   "encoder": "libx264",
-  "hashtags": ["twitch", "стрим", "нарезка", "моменты"]
+  "hashtags": [
+    "twitch",
+    "стрим",
+    "нарезка",
+    "моменты"
+  ]
 }

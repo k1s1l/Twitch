@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clipper</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="logo">Clipper <span>Twitch → TikTok</span></div>
+  <div class="pills" id="pills"></div>
+</header>
+
+<main>
+  <section class="left">
+    <nav class="tabs">
+      <button data-tab="new" class="active">Новое видео</button>
+      <button data-tab="top">Топ-клипы</button>
+      <button data-tab="settings">Настройки</button>
+    </nav>
+
+    <!-- НОВОЕ ВИДЕО -->
+    <div class="tab" id="tab-new">
+      <div class="seg" id="srcSeg">
+        <button data-src="file" class="active">Файл с компа</button>
+        <button data-src="url">Ссылка</button>
+      </div>
+
+      <div id="srcFile">
+        <label class="drop" id="drop">
+          <input type="file" id="fileInput" accept="video/*,.mkv,.flv,.ts" hidden>
+          <div class="drop-text">Перетащи видео сюда или нажми, чтобы выбрать</div>
+          <div class="drop-sub">Можно целый стрим: ниже выберешь нужный момент</div>
+          <div class="bar hidden" id="upBar"><div></div></div>
+        </label>
+        <div id="filePreview" class="hidden">
+          <div class="file-head"><b id="fileName"></b><span id="fileDur" class="muted"></span>
+            <button class="link" id="fileChange">другой файл</button></div>
+          <video id="localVideo" controls preload="metadata"></video>
+          <div class="row mark">
+            <button class="btn ghost" id="markStart">⟵ Начало здесь</button>
+            <button class="btn ghost" id="markEnd">Конец здесь ⟶</button>
+            <button class="btn ghost" id="markCam" title="Взять этот кадр для разметки вебки">Разметить вебку</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="srcUrl" class="hidden">
+        <input type="text" id="urlInput" placeholder="https://www.twitch.tv/videos/...  или ссылка на клип">
+        <p class="hint">Запись стрима (VOD), клип Twitch или YouTube. Для длинного стрима укажи время: скачается только этот кусок.</p>
+      </div>
+
+      <div class="grid2">
+        <label>С (необязательно)<input type="text" id="tStart" placeholder="1:23:10"></label>
+        <label>По (необязательно)<input type="text" id="tEnd" placeholder="1:23:55"></label>
+      </div>
+      <label>Заголовок для TikTok<input type="text" id="title" placeholder="Например: Он такого не ожидал"></label>
+      <div class="grid2">
+        <label>Вид
+          <select id="layout">
+            <option value="">как в настройках</option>
+            <option value="blur">Видео на размытом фоне</option>
+            <option value="split">Вебка сверху, игра снизу</option>
+          </select>
+        </label>
+        <label class="check"><input type="checkbox" id="subs" checked> Субтитры</label>
+      </div>
+      <button class="btn primary big" id="makeBtn">Сделать видео</button>
+      <p class="hint" id="makeHint"></p>
+    </div>
+
+    <!-- ТОП-КЛИПЫ -->
+    <div class="tab hidden" id="tab-top">
+      <div class="row">
+        <input type="text" id="channel" placeholder="Ник стримера на Twitch">
+        <select id="range">
+          <option value="24hr">за сутки</option>
+          <option value="7d">за неделю</option>
+          <option value="30d">за месяц</option>
+          <option value="all">за всё время</option>
+        </select>
+        <button class="btn primary" id="findBtn">Найти</button>
+      </div>
+      <div class="row between top-actions hidden" id="topActions">
+        <label class="check"><input type="checkbox" id="selAll"> выбрать все</label>
+        <button class="btn primary" id="makeSelected">Сделать выбранные</button>
+      </div>
+      <div class="clips" id="clips"></div>
+    </div>
+
+    <!-- НАСТРОЙКИ -->
+    <div class="tab hidden" id="tab-settings">
+      <h3>Вид по умолчанию</h3>
+      <div class="layouts">
+        <label class="lay"><input type="radio" name="lay" value="blur">
+          <div class="lay-pic blur"><i></i></div>Размытый фон</label>
+        <label class="lay"><input type="radio" name="lay" value="split">
+          <div class="lay-pic split"><i></i><i></i></div>Вебка + игра</label>
+      </div>
+
+      <h3>Где у стримера вебка</h3>
+      <p class="hint">Нужно для вида «Вебка + игра». Нажми «Вебка» на клипе во вкладке «Топ-клипы» или «Разметить вебку» у своего файла, потом выдели вебку мышкой.</p>
+      <div class="cam-box" id="camBox">
+        <img id="camImg" alt="">
+        <div class="cam-rect" id="camRect"></div>
+        <div class="cam-empty" id="camEmpty">Кадр ещё не выбран</div>
+      </div>
+
+      <h3>Баннер</h3>
+      <div class="banner-row">
+        <div class="banner-prev" id="bannerPrev"><span class="muted">нет баннера</span></div>
+        <div>
+          <label class="btn ghost">Загрузить картинку<input type="file" id="bannerFile" accept="image/*" hidden></label>
+          <button class="btn ghost" id="bannerDel">Убрать</button>
+        </div>
+      </div>
+      <label class="check"><input type="checkbox" id="bEnabled"> Добавлять баннер</label>
+      <div class="grid3">
+        <label>Где<select id="bPos"><option value="top">сверху</option><option value="bottom">снизу</option></select></label>
+        <label>Ширина <output id="bWidthO"></output><input type="range" id="bWidth" min="200" max="1080" step="10"></label>
+        <label>Отступ <output id="bMarginO"></output><input type="range" id="bMargin" min="0" max="600" step="10"></label>
+      </div>
+
+      <h3>Субтитры</h3>
+      <label>Ключ Groq (бесплатно на console.groq.com → API Keys)
+        <div class="row"><input type="password" id="groqKey" placeholder="gsk_..."><button class="btn ghost" id="saveKey">Сохранить ключ</button></div>
+      </label>
+      <label class="check"><input type="checkbox" id="sEnabled"> Включены</label>
+      <div class="grid3">
+        <label>Шрифт<input type="text" id="sFont"></label>
+        <label>Размер <output id="sSizeO"></output><input type="range" id="sSize" min="40" max="140"></label>
+        <label>Слов в строке<input type="number" id="sWords" min="1" max="6"></label>
+        <label>Цвет<input type="color" id="sColor"></label>
+        <label>Цвет текущего слова<input type="color" id="sHl"></label>
+        <label>Высота <output id="sPosO"></output><input type="range" id="sPos" min="0.1" max="0.95" step="0.01"></label>
+      </div>
+      <label class="check"><input type="checkbox" id="sUpper"> ЗАГЛАВНЫМИ БУКВАМИ</label>
+
+      <h3>Прочее</h3>
+      <div class="grid3">
+        <label>Кодирование
+          <select id="encoder">
+            <option value="libx264">Процессор (надёжно)</option>
+            <option value="h264_amf">Видеокарта AMD (быстрее)</option>
+            <option value="h264_nvenc">Видеокарта NVIDIA</option>
+          </select>
+        </label>
+        <label>Макс. длина клипа, сек<input type="number" id="maxDur" min="5"></label>
+        <label>Мин. просмотров<input type="number" id="minViews" min="0"></label>
+      </div>
+      <label>Хэштеги через пробел<input type="text" id="hashtags"></label>
+      <button class="btn primary big" id="saveSettings">Сохранить настройки</button>
+    </div>
+  </section>
+
+  <section class="right">
+    <div class="row between"><h2>Готовые видео</h2>
+      <button class="btn ghost" id="openOut">Открыть папку</button></div>
+    <div id="jobs"><p class="muted" id="noJobs">Пока пусто. Сделай первое видео слева.</p></div>
+  </section>
+</main>
+
+<div class="toast" id="toast"></div>
+<script src="app.js"></script>
+</body>
+</html>

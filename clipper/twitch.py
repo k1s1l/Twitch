@@ -21,6 +21,7 @@ def top_clips(channel: str, range_: str = "24hr", limit: int = 10) -> list[dict]
             "title": e.get("title") or "",
             "views": e.get("view_count") or 0,
             "duration": e.get("duration") or 0,
+            "thumbnail": e.get("thumbnail") or "",
         })
     clips.sort(key=lambda c: c["views"], reverse=True)
     return clips

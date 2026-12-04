@@ -88,5 +88,7 @@ def render(src: Path, out: Path, cfg: dict, banner: Path | None, subs: Path | No
         "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart",
         str(out.resolve()),
     ]
-    subprocess.run(cmd, check=True, cwd=str(subs.parent) if subs else None)
+    r = subprocess.run(cmd, cwd=str(subs.parent) if subs else None, capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError("FFmpeg: " + (r.stderr.strip().splitlines() or ["неизвестная ошибка"])[-1])
     return out
