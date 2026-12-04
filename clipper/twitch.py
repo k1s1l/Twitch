@@ -31,6 +31,7 @@ def download(url: str, dest_dir: Path) -> Path:
     opts = {
         "quiet": True,
         "no_warnings": True,
+        "noprogress": True,
         "format": "best[height<=1080]/best",
         "outtmpl": str(dest_dir / "source.%(ext)s"),
     }
