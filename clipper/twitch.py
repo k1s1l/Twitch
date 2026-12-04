@@ -26,7 +26,8 @@ def top_clips(channel: str, range_: str = "24hr", limit: int = 10) -> list[dict]
     return clips
 
 
-def download(url: str, dest_dir: Path) -> Path:
+def download(url: str, dest_dir: Path, start: float | None = None, end: float | None = None) -> Path:
+    """Скачивает видео. Если заданы start/end (секунды), качает только этот кусок (удобно для VOD)."""
     dest_dir.mkdir(parents=True, exist_ok=True)
     opts = {
         "quiet": True,
@@ -35,6 +36,15 @@ def download(url: str, dest_dir: Path) -> Path:
         "format": "best[height<=1080]/best",
         "outtmpl": str(dest_dir / "source.%(ext)s"),
     }
+    if start is not None or end is not None:
+        opts["download_ranges"] = yt_dlp.utils.download_range_func(
+            None, [(start or 0, end if end is not None else float("inf"))])
+        opts["force_keyframes_at_cuts"] = True
     with yt_dlp.YoutubeDL(opts) as ydl:
         info = ydl.extract_info(url, download=True)
         return Path(ydl.prepare_filename(info))
+
+
+def title_of(url: str) -> str:
+    with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True}) as ydl:
+        return ydl.extract_info(url, download=False).get("title") or "clip"
