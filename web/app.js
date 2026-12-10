@@ -1,12 +1,21 @@
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => document.querySelectorAll(s);
-let cfg = null;
+
+let cfg = null;             // настройки (config.json)
+let info = { layouts: {}, title_styles: {} };
 let desktop = false;        // запущено как программа (своё окно), а не в браузере
 let upload = null;          // {upload_id, name, duration}
-let src = "file";
-let topClips = [];          // найденные клипы
+let src = "url";
+let tab = "new";
+let topClips = [];
 let channelName = "";
 const selected = new Set();
+const clipTitles = {};      // индекс клипа -> свой заголовок
+let memes = [];
+let selMeme = localStorage.getItem("meme") || null;
+let editCamp = null;        // id кампании, открытой в настройках
+let markMode = "cam";
+const MEME_LAYOUTS = ["three", "cam_meme", "meme"];
 
 // ---------- утилиты ----------
 function toast(msg, err = false) {
@@ -14,7 +23,7 @@ function toast(msg, err = false) {
   t.textContent = msg;
   t.className = "toast show" + (err ? " err" : "");
   clearTimeout(t._h);
-  t._h = setTimeout(() => (t.className = "toast"), 3200);
+  t._h = setTimeout(() => (t.className = "toast"), 3400);
 }
 async function api(url, opts = {}) {
   if (opts.json !== undefined) {
@@ -39,13 +48,23 @@ function fmtViews(n) {
   return String(n);
 }
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const options = (obj, first) => (first ? `<option value="">${esc(first)}</option>` : "") +
+  Object.entries(obj).map(([k, v]) => `<option value="${esc(k)}">${esc(v)}</option>`).join("");
+const camp = (id) => cfg.campaigns[id] || Object.values(cfg.campaigns)[0];
 
 // ---------- вкладки ----------
 function openTab(name) {
+  tab = name;
   $$(".tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
   $$(".tab").forEach((t) => t.classList.toggle("hidden", t.id !== "tab-" + name));
+  $("#stylePanel").classList.toggle("hidden", name === "settings");
+  $("#titleLabel").classList.toggle("hidden", name === "top");
+  updateMakeBtn();
 }
 $$(".tabs button").forEach((b) => (b.onclick = () => openTab(b.dataset.tab)));
+function updateMakeBtn() {
+  $("#makeBtn").textContent = tab === "top" ? `Сделать выбранные (${selected.size})` : "Сделать видео";
+}
 
 $$("#srcSeg button").forEach((b) => (b.onclick = () => {
   src = b.dataset.src;
@@ -54,22 +73,96 @@ $$("#srcSeg button").forEach((b) => (b.onclick = () => {
   $("#srcUrl").classList.toggle("hidden", src !== "url");
 }));
 
-// ---------- статус ----------
+// ---------- статус и настройки ----------
 async function loadStatus() {
   const st = await api("/api/status");
   cfg = st.config;
   desktop = st.desktop;
+  info = { layouts: st.layouts, title_styles: st.title_styles };
   const pills = [];
   pills.push(st.ffmpeg ? `<span class="pill ok">FFmpeg</span>` : `<span class="pill bad">FFmpeg не установлен</span>`);
   pills.push(st.groq ? `<span class="pill ok">Субтитры</span>` : `<span class="pill warn click" data-go="settings">Субтитры: нужен ключ</span>`);
-  pills.push(st.banner ? `<span class="pill ok">Баннер</span>` : `<span class="pill warn click" data-go="settings">Баннер не загружен</span>`);
   $("#pills").innerHTML = pills.join("");
   $$("#pills [data-go]").forEach((p) => (p.onclick = () => openTab(p.dataset.go)));
-  fillSettings();
+  return st;
+}
+function fillSelects() {
+  const camps = Object.fromEntries(Object.entries(cfg.campaigns).map(([k, v]) => [k, v.name]));
+  const keep = $("#jCampaign").value || localStorage.getItem("campaign") || cfg.campaign;
+  $("#jCampaign").innerHTML = options(camps);
+  $("#jCampaign").value = cfg.campaigns[keep] ? keep : Object.keys(camps)[0];
+  $("#jLayout").innerHTML = options(info.layouts, "как в кампании");
+  $("#jTitleStyle").innerHTML = options(info.title_styles);
+  $("#cLayout").innerHTML = options(info.layouts);
+  $("#cTitleStyle").innerHTML = options(info.title_styles);
+  $("#campSel").innerHTML = options(camps);
+}
+function applyCampaignDefaults() {
+  const c = camp($("#jCampaign").value);
+  $("#jTitleOn").checked = !!c.title_on_video;
+  $("#jSubs").checked = !!c.subtitles;
+  $("#jTitleStyle").value = c.title_style || "yellow";
+  $("#jLayout").value = "";
+  updateMemeBox();
+}
+$("#jCampaign").onchange = () => { localStorage.setItem("campaign", $("#jCampaign").value); applyCampaignDefaults(); };
+$("#jLayout").onchange = updateMemeBox;
+function currentLayout() { return $("#jLayout").value || camp($("#jCampaign").value).layout; }
+function updateMemeBox() { $("#memeBox").classList.toggle("hidden", !MEME_LAYOUTS.includes(currentLayout())); }
+
+function styleFields() {
+  return {
+    campaign: $("#jCampaign").value,
+    layout: $("#jLayout").value || null,
+    title_on_video: $("#jTitleOn").checked,
+    title_style: $("#jTitleStyle").value,
+    chat_nick: $("#chatNick").value,
+    chat_text: $("#chatText").value,
+    meme: MEME_LAYOUTS.includes(currentLayout()) ? selMeme : null,
+    subs: $("#jSubs").checked,
+  };
 }
 
+// ---------- мемы ----------
+async function loadMemes() {
+  memes = (await api("/api/memes")).memes;
+  if (!memes.find((m) => m.name === selMeme)) selMeme = memes[0]?.name || null;
+  const tile = (m, del) => `<div class="meme ${!del && m.name === selMeme ? "sel" : ""}" data-name="${esc(m.name)}" title="${esc(m.name)}">
+      <img src="/api/memes/${encodeURIComponent(m.name)}/thumb" loading="lazy" alt="">
+      ${m.video ? '<span class="vid">видео</span>' : ""}${del ? '<button class="x" title="Удалить">×</button>' : ""}</div>`;
+  const add = `<button class="meme add" data-add="1">+ загрузить<br>мем</button>`;
+  $("#memePicker").innerHTML = memes.map((m) => tile(m, false)).join("") + add;
+  $("#memeLib").innerHTML = memes.map((m) => tile(m, true)).join("") + add;
+  $$("#memePicker .meme[data-name]").forEach((el) => (el.onclick = () => {
+    selMeme = el.dataset.name;
+    localStorage.setItem("meme", selMeme);
+    loadMemes();
+  }));
+  $$("#memeLib .x").forEach((b) => (b.onclick = async (e) => {
+    e.stopPropagation();
+    const name = b.parentElement.dataset.name;
+    if (!confirm(`Удалить мем «${name}»?`)) return;
+    await api(`/api/memes/${encodeURIComponent(name)}`, { method: "DELETE" });
+    loadMemes();
+  }));
+  $$("[data-add]").forEach((b) => (b.onclick = () => $("#memeFile").click()));
+}
+$("#memeFile").onchange = async (e) => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (!file) return;
+  const fd = new FormData();
+  fd.append("file", file);
+  try {
+    const r = await api("/api/memes", { method: "POST", body: fd });
+    selMeme = r.name;
+    localStorage.setItem("meme", selMeme);
+    toast("Мем добавлен в библиотеку");
+    loadMemes();
+  } catch (err) { toast(err.message, true); }
+};
+
 // ---------- загрузка файла ----------
-// файл, брошенный мимо зоны загрузки, не должен открываться вместо программы
 ["dragover", "drop"].forEach((e) => window.addEventListener(e, (ev) => ev.preventDefault()));
 const drop = $("#drop");
 ["dragenter", "dragover"].forEach((e) => drop.addEventListener(e, (ev) => { ev.preventDefault(); drop.classList.add("over"); }));
@@ -83,7 +176,6 @@ $("#fileChange").onclick = () => {
   drop.classList.remove("hidden");
   $("#fileInput").value = "";
 };
-
 function uploadFile(file) {
   const bar = $("#upBar");
   bar.classList.remove("hidden");
@@ -104,7 +196,6 @@ function uploadFile(file) {
     $("#localVideo").src = URL.createObjectURL(file);
     drop.classList.add("hidden");
     $("#filePreview").classList.remove("hidden");
-    if (!$("#title").value) $("#title").value = data.name.replace(/\.[^.]+$/, "");
   };
   xhr.onerror = () => { bar.classList.add("hidden"); toast("Не удалось загрузить файл", true); };
   xhr.send(fd);
@@ -114,35 +205,74 @@ $("#markEnd").onclick = () => ($("#tEnd").value = fmtTime($("#localVideo").curre
 $("#markCam").onclick = () => {
   if (!upload) return;
   setCamImage(`/api/frame?upload_id=${encodeURIComponent(upload.upload_id)}&at=${$("#localVideo").currentTime || 1}`);
-  openTab("settings");
-  $("#camBox").scrollIntoView({ behavior: "smooth", block: "center" });
 };
 
-// ---------- сделать видео ----------
-$("#makeBtn").onclick = async () => {
-  const item = {
-    start: $("#tStart").value, end: $("#tEnd").value, title: $("#title").value,
-    layout: $("#layout").value || null, subs: $("#subs").checked,
-  };
+// ---------- задания ----------
+function newVideoItem() {
+  const item = { start: $("#tStart").value, end: $("#tEnd").value, title: $("#title").value, ...styleFields() };
   if (src === "file") {
-    if (!upload) return toast("Сначала выбери видео", true);
+    if (!upload) throw new Error("Сначала выбери видео");
     Object.assign(item, { kind: "file", upload_id: upload.upload_id, name: upload.name, folder: "my_videos" });
+    if (!item.title) item.title = upload.name.replace(/\.[^.]+$/, "");
   } else {
     const url = $("#urlInput").value.trim();
-    if (!/^https?:\/\//.test(url)) return toast("Вставь ссылку, начинающуюся с https://", true);
+    if (!/^https?:\/\//.test(url)) throw new Error("Вставь ссылку, начинающуюся с https://");
     const m = url.match(/twitch\.tv\/([^/?#]+)/);
     const ch = m && m[1] !== "videos" ? m[1] : null;
-    Object.assign(item, { kind: "url", url, folder: ch || "links", tags: ch ? [ch] : [] });
+    Object.assign(item, { kind: "url", url, folder: ch || camp(item.campaign).channel || "links" });
   }
+  return item;
+}
+function clipItem(i) {
+  const c = topClips[i];
+  return { kind: "url", url: c.url, title: clipTitles[i] ?? c.title, folder: channelName, ...styleFields() };
+}
+function itemsForAction() {
+  if (tab === "top") {
+    if (!selected.size) throw new Error("Отметь клипы галочками");
+    return [...selected].map(clipItem);
+  }
+  return [newVideoItem()];
+}
+$("#makeBtn").onclick = async () => {
+  let items;
+  try { items = itemsForAction(); } catch (e) { return toast(e.message, true); }
+  if (items.some((it) => MEME_LAYOUTS.includes(currentLayout())) && !selMeme)
+    return toast("Для этого вида нужен мем: загрузи его в блоке «Мем снизу»", true);
   try {
-    await api("/api/jobs", { json: { items: [item] } });
-    toast("Добавлено в очередь");
-    $("#makeHint").textContent = "Можно сразу выбрать следующий момент из этого же видео.";
-    $("#tStart").value = $("#tEnd").value = "";
-    $("#title").value = "";
+    await api("/api/jobs", { json: { items } });
+    toast(items.length > 1 ? `Добавлено в очередь: ${items.length}` : "Добавлено в очередь");
+    if (tab === "new") {
+      $("#makeHint").textContent = "Можно сразу выбрать следующий момент из этого же видео.";
+      $("#tStart").value = $("#tEnd").value = $("#title").value = "";
+      $("#chatNick").value = $("#chatText").value = "";
+    } else {
+      selected.clear();
+      renderClips();
+    }
     refreshJobs();
   } catch (e) { toast(e.message, true); }
 };
+$("#previewBtn").onclick = async () => {
+  let item;
+  try {
+    item = tab === "top" ? clipItem(selected.size ? [...selected][0] : 0) : newVideoItem();
+    if (tab === "top" && !topClips.length) throw new Error("Сначала найди клипы");
+  } catch (e) { return toast(e.message, true); }
+  const b = $("#previewBtn");
+  b.disabled = true;
+  b.innerHTML = `<span class="spin"></span>Готовлю`;
+  try {
+    const r = await fetch("/api/preview", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(item) });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || "Не получилось");
+    $("#previewImg").src = URL.createObjectURL(await r.blob());
+    $("#previewModal").classList.remove("hidden");
+  } catch (e) { toast(e.message, true); }
+  b.disabled = false;
+  b.textContent = "Предпросмотр";
+};
+$("#previewClose").onclick = () => $("#previewModal").classList.add("hidden");
+$("#previewModal").onclick = (e) => { if (e.target.id === "previewModal") $("#previewModal").classList.add("hidden"); };
 
 // ---------- топ-клипы ----------
 $("#findBtn").onclick = findClips;
@@ -157,6 +287,7 @@ async function findClips() {
     channelName = d.channel;
     topClips = d.clips;
     selected.clear();
+    Object.keys(clipTitles).forEach((k) => delete clipTitles[k]);
     renderClips();
     if (!topClips.length) toast("Клипов нет, попробуй период подлиннее");
   } catch (e) { toast(e.message, true); }
@@ -169,94 +300,153 @@ function renderClips() {
     <div class="clip ${selected.has(i) ? "sel" : ""}" data-i="${i}">
       <div class="tick">${selected.has(i) ? "✓" : ""}</div>
       <img src="${esc(c.thumbnail)}" loading="lazy" alt="">
-      <div class="meta"><div class="t" title="${esc(c.title)}">${esc(c.title)}</div>
+      <div class="meta">
+        ${selected.has(i) ? `<input class="ctitle" data-t="${i}" value="${esc(clipTitles[i] ?? c.title)}" title="Заголовок (на видео и в описании)">`
+          : `<div class="t" title="${esc(c.title)}">${esc(c.title)}</div>`}
         <div class="s"><span>${fmtViews(c.views)} просм. · ${Math.round(c.duration)}с</span>
-        <button class="btn ghost cam" data-cam="${i}">Вебка</button></div></div>
+        <button class="btn cam" data-cam="${i}" title="Взять кадр для разметки вебки и рекламы">Кадр</button></div></div>
     </div>`).join("");
   $$(".clip").forEach((el) => (el.onclick = (e) => {
     const i = +el.dataset.i;
-    if (e.target.dataset.cam !== undefined) {
-      setCamImage(topClips[i].thumbnail);
-      openTab("settings");
-      $("#camBox").scrollIntoView({ behavior: "smooth", block: "center" });
-      return;
-    }
+    if (e.target.dataset.t !== undefined) return;
+    if (e.target.dataset.cam !== undefined) return setCamImage(topClips[i].thumbnail);
     selected.has(i) ? selected.delete(i) : selected.add(i);
     renderClips();
   }));
+  $$(".ctitle").forEach((inp) => (inp.oninput = () => (clipTitles[inp.dataset.t] = inp.value)));
   $("#selAll").checked = topClips.length && selected.size === topClips.length;
-  $("#makeSelected").textContent = `Сделать выбранные (${selected.size})`;
-  $("#makeSelected").disabled = !selected.size;
+  updateMakeBtn();
 }
 $("#selAll").onchange = (e) => {
   selected.clear();
   if (e.target.checked) topClips.forEach((_, i) => selected.add(i));
   renderClips();
 };
-$("#makeSelected").onclick = async () => {
-  const items = [...selected].map((i) => topClips[i]).map((c) => ({
-    kind: "url", url: c.url, title: c.title, folder: channelName, tags: [channelName], subs: true,
-  }));
-  try {
-    await api("/api/jobs", { json: { items } });
-    toast(`Добавлено в очередь: ${items.length}`);
-    selected.clear();
-    renderClips();
-    refreshJobs();
-  } catch (e) { toast(e.message, true); }
+
+// ---------- настройки: кампании ----------
+function bindRange(id, fmt = (v) => v) {
+  const el = $("#" + id), o = $("#" + id + "O");
+  const upd = () => (o.textContent = fmt(el.value));
+  el.addEventListener("input", upd);
+  upd();
+}
+function loadCampForm(id) {
+  editCamp = id;
+  const c = camp(id);
+  $("#campSel").value = id;
+  $("#cName").value = c.name;
+  $("#cChannel").value = c.channel || "";
+  $("#cDesc").value = c.description || "";
+  $("#cTags").value = (c.hashtags || []).join(" ");
+  $("#cLayout").value = c.layout;
+  $("#cTitleStyle").value = c.title_style || "yellow";
+  $("#cTitleSize").value = c.title_size || 74;
+  $("#cTitleOn").checked = !!c.title_on_video;
+  $("#cSubs").checked = !!c.subtitles;
+  $("#cShare").value = c.webcam_height_share;
+  $("#cGameX").value = c.game_center_x;
+  ["cTitleSize", "cShare", "cGameX"].forEach((x) => $("#" + x).dispatchEvent(new Event("input")));
+  drawRects();
+}
+function readCampForm() {
+  const c = camp(editCamp);
+  Object.assign(c, {
+    name: $("#cName").value.trim() || c.name,
+    channel: $("#cChannel").value.trim().replace(/^.*twitch\.tv\//, "").replace(/\/$/, ""),
+    description: $("#cDesc").value,
+    hashtags: $("#cTags").value.split(/[\s,]+/).map((t) => t.replace(/^#/, "")).filter(Boolean),
+    layout: $("#cLayout").value,
+    title_style: $("#cTitleStyle").value,
+    title_size: +$("#cTitleSize").value,
+    title_on_video: $("#cTitleOn").checked,
+    subtitles: $("#cSubs").checked,
+    webcam_height_share: +$("#cShare").value,
+    game_center_x: +$("#cGameX").value,
+  });
+}
+$("#campSel").onchange = () => { readCampForm(); loadCampForm($("#campSel").value); };
+$("#campNew").onclick = () => {
+  const name = prompt("Название кампании (например: Mr.Biznes)");
+  if (!name) return;
+  readCampForm();
+  let id = name.toLowerCase().replace(/[^a-z0-9а-яё]+/gi, "_").replace(/^_|_$/g, "") || "camp";
+  while (cfg.campaigns[id]) id += "_2";
+  cfg.campaigns[id] = JSON.parse(JSON.stringify({ ...camp("default"), name, channel: "", blur_regions: [] }));
+  fillSelects();
+  loadCampForm(id);
+  toast("Кампания создана. Заполни поля и нажми «Сохранить настройки»");
+};
+$("#campDel").onclick = () => {
+  if (Object.keys(cfg.campaigns).length < 2) return toast("Нужна хотя бы одна кампания", true);
+  if (!confirm(`Удалить кампанию «${camp(editCamp).name}»?`)) return;
+  delete cfg.campaigns[editCamp];
+  fillSelects();
+  loadCampForm(Object.keys(cfg.campaigns)[0]);
+  toast("Удалено. Нажми «Сохранить настройки»");
 };
 
-// ---------- разметка вебки ----------
-const camBox = $("#camBox"), camRect = $("#camRect"), camImg = $("#camImg");
-let camDraft = null;
+// ---------- разметка вебки и рекламы ----------
+const camBox = $("#camBox"), camImg = $("#camImg");
+$$("#markMode button").forEach((b) => (b.onclick = () => {
+  markMode = b.dataset.mode;
+  $$("#markMode button").forEach((x) => x.classList.toggle("active", x === b));
+}));
 function setCamImage(url) {
   camImg.src = url;
   $("#camEmpty").classList.add("hidden");
+  openTab("settings");
+  setTimeout(() => camBox.scrollIntoView({ behavior: "smooth", block: "center" }), 50);
+  toast("Выдели мышкой вебку, потом переключись на «Замазать рекламу» и выдели баннеры");
 }
-camImg.onload = drawCamRect;
-window.addEventListener("resize", drawCamRect);
-function drawCamRect() {
-  const w = cfg?.split?.webcam;
-  if (!w || !camImg.naturalWidth) return camRect.classList.add("hidden");
-  camRect.classList.remove("hidden");
-  Object.assign(camRect.style, { left: w.x * 100 + "%", top: w.y * 100 + "%", width: w.w * 100 + "%", height: w.h * 100 + "%" });
+camImg.onload = drawRects;
+window.addEventListener("resize", drawRects);
+const pct = (r) => `left:${r.x * 100}%;top:${r.y * 100}%;width:${r.w * 100}%;height:${r.h * 100}%`;
+function drawRects() {
+  if (!cfg || !editCamp) return;
+  const c = camp(editCamp);
+  const show = !!camImg.naturalWidth;
+  $("#rects").innerHTML = !show ? "" :
+    `<div class="rect cam" style="${pct(c.webcam)}"><span>вебка</span></div>` +
+    (c.blur_regions || []).map((r, i) => `<div class="rect ad" style="${pct(r)}"><span>реклама ${i + 1}</span></div>`).join("");
+  $("#adList").innerHTML = (c.blur_regions || []).map((_, i) =>
+    `<span class="chip" data-i="${i}" title="Убрать">реклама ${i + 1} ×</span>`).join("");
+  $$("#adList .chip").forEach((ch) => (ch.onclick = () => { c.blur_regions.splice(+ch.dataset.i, 1); drawRects(); }));
 }
+const round = (w) => Object.fromEntries(Object.entries(w).map(([k, v]) => [k, Math.round(v * 1000) / 1000]));
 camBox.addEventListener("mousedown", (e) => {
   if (!camImg.naturalWidth) return;
+  e.preventDefault();
   const r = camImg.getBoundingClientRect();
   const sx = (e.clientX - r.left) / r.width, sy = (e.clientY - r.top) / r.height;
-  camDraft = { sx, sy };
+  const c = camp(editCamp);
+  c.blur_regions = c.blur_regions || [];
+  let adIndex = null;
   const move = (ev) => {
     const x = Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width));
     const y = Math.min(1, Math.max(0, (ev.clientY - r.top) / r.height));
-    const w = { x: Math.min(sx, x), y: Math.min(sy, y), w: Math.abs(x - sx), h: Math.abs(y - sy) };
-    if (w.w > 0.02 && w.h > 0.02) { cfg.split.webcam = round(w); drawCamRect(); }
+    const rect = round({ x: Math.min(sx, x), y: Math.min(sy, y), w: Math.abs(x - sx), h: Math.abs(y - sy) });
+    if (rect.w < 0.02 || rect.h < 0.02) return;
+    if (markMode === "cam") c.webcam = rect;
+    else if (adIndex === null) { c.blur_regions.push(rect); adIndex = c.blur_regions.length - 1; }
+    else c.blur_regions[adIndex] = rect;
+    drawRects();
   };
   const up = () => {
     window.removeEventListener("mousemove", move);
     window.removeEventListener("mouseup", up);
-    if (camDraft) toast("Вебка выделена. Не забудь «Сохранить настройки»");
-    camDraft = null;
+    toast("Отмечено. Не забудь «Сохранить настройки»");
   };
   window.addEventListener("mousemove", move);
   window.addEventListener("mouseup", up);
 });
-const round = (w) => Object.fromEntries(Object.entries(w).map(([k, v]) => [k, Math.round(v * 1000) / 1000]));
 
-// ---------- настройки ----------
-function bindRange(id) {
-  const el = $("#" + id), o = $("#" + id + "O");
-  el.oninput = () => (o.textContent = el.value);
-  o.textContent = el.value;
-}
+// ---------- общие настройки ----------
 function fillSettings() {
-  $$("input[name=lay]").forEach((r) => (r.checked = r.value === cfg.layout));
   const b = cfg.banner, s = cfg.subtitles;
   $("#bEnabled").checked = b.enabled !== false;
   $("#bPos").value = b.position;
   $("#bWidth").value = b.width;
   $("#bMargin").value = b.margin;
-  $("#sEnabled").checked = s.enabled;
   $("#sFont").value = s.font;
   $("#sSize").value = s.size;
   $("#sWords").value = s.words_per_line;
@@ -267,39 +457,44 @@ function fillSettings() {
   $("#encoder").value = cfg.encoder;
   $("#maxDur").value = cfg.max_duration;
   $("#minViews").value = cfg.min_views;
-  $("#hashtags").value = (cfg.hashtags || []).join(" ");
-  ["bWidth", "bMargin", "sSize", "sPos"].forEach(bindRange);
+  ["bWidth", "bMargin", "sSize", "sPos"].forEach((x) => $("#" + x).dispatchEvent(new Event("input")));
+  loadCampForm(editCamp && cfg.campaigns[editCamp] ? editCamp : $("#jCampaign").value);
   loadBanner();
-  drawCamRect();
 }
 function readSettings() {
-  const lay = [...$$("input[name=lay]")].find((r) => r.checked);
-  cfg.layout = lay ? lay.value : "blur";
+  readCampForm();
   Object.assign(cfg.banner, {
     enabled: $("#bEnabled").checked, position: $("#bPos").value,
     width: +$("#bWidth").value, margin: +$("#bMargin").value,
   });
   Object.assign(cfg.subtitles, {
-    enabled: $("#sEnabled").checked, font: $("#sFont").value || "Arial Black", size: +$("#sSize").value,
+    font: $("#sFont").value || "Arial Black", size: +$("#sSize").value,
     words_per_line: +$("#sWords").value || 2, color: $("#sColor").value.slice(1).toUpperCase(),
     highlight: $("#sHl").value.slice(1).toUpperCase(), position_y: +$("#sPos").value, uppercase: $("#sUpper").checked,
   });
   cfg.encoder = $("#encoder").value;
   cfg.max_duration = +$("#maxDur").value || 90;
   cfg.min_views = +$("#minViews").value || 0;
-  cfg.hashtags = $("#hashtags").value.split(/[\s,]+/).map((t) => t.replace(/^#/, "")).filter(Boolean);
+  cfg.campaign = $("#jCampaign").value;
 }
 $("#saveSettings").onclick = async () => {
   readSettings();
-  try { await api("/api/config", { json: cfg }); toast("Настройки сохранены"); loadStatus(); }
-  catch (e) { toast(e.message, true); }
+  try {
+    await api("/api/config", { json: cfg });
+    toast("Настройки сохранены");
+    const jc = $("#jCampaign").value;
+    fillSelects();
+    $("#jCampaign").value = jc;
+    applyCampaignDefaults();
+    loadCampForm(editCamp);  // списки перестроились — вернуть значения формы
+  } catch (e) { toast(e.message, true); }
 };
 $("#saveKey").onclick = async () => {
   const k = $("#groqKey").value.trim();
   if (!k) return toast("Вставь ключ", true);
   await api("/api/key", { json: { groq: k } });
   $("#groqKey").value = "";
-  toast("Ключ сохранён, субтитры включены");
+  toast("Ключ сохранён, субтитры доступны");
   loadStatus();
 };
 function loadBanner() {
@@ -310,11 +505,11 @@ function loadBanner() {
 $("#bannerFile").onchange = async (e) => {
   const fd = new FormData();
   fd.append("file", e.target.files[0]);
-  try { await api("/api/banner", { method: "POST", body: fd }); toast("Баннер загружен"); loadStatus(); }
+  try { await api("/api/banner", { method: "POST", body: fd }); toast("Баннер загружен"); loadBanner(); }
   catch (err) { toast(err.message, true); }
   e.target.value = "";
 };
-$("#bannerDel").onclick = async () => { await api("/api/banner", { method: "DELETE" }); loadStatus(); };
+$("#bannerDel").onclick = async () => { await api("/api/banner", { method: "DELETE" }); loadBanner(); };
 
 // ---------- очередь и готовые ----------
 const jobEls = {};
@@ -340,11 +535,12 @@ async function refreshJobs() {
       ? `<video src="/media/${encodeURI(j.video)}" controls preload="metadata"></video>`
       : `<div class="ph">${j.status === "running" ? '<span><span class="spin"></span><br>' + esc(j.stage) + "</span>" : j.status === "error" ? "не получилось" : "ждёт"}</div>`;
     const period = j.start != null || j.end != null ? ` · ${fmtTime(j.start || 0)}–${j.end != null ? fmtTime(j.end) : "конец"}` : "";
+    const campName = cfg?.campaigns?.[j.campaign]?.name;
     rec.el.innerHTML = `${media}
       <div class="body">
         <div class="title">${esc(j.title)}<span class="badge ${j.status}">${LABEL[j.status]}</span></div>
-        <div class="stage">${esc(j.status === "done" ? (j.folder + period) : j.stage)}</div>
-        ${j.status === "done" ? `<textarea readonly>${esc(j.description)}</textarea>` : ""}
+        <div class="stage">${esc(j.status === "done" ? [campName, j.folder + period].filter(Boolean).join(" · ") : j.stage)}</div>
+        ${j.status === "done" ? `<textarea readonly rows="3">${esc(j.description)}</textarea>` : ""}
         <div class="acts">
           ${j.status === "done" ? `
             <button class="btn primary" data-a="copy">Копировать описание</button>
@@ -375,6 +571,18 @@ async function jobAction(j, a, el) {
 }
 $("#openOut").onclick = () => api("/api/open-folder", { json: {} });
 
-loadStatus().catch((e) => toast("Не удалось подключиться к программе: " + e.message, true));
-refreshJobs();
-setInterval(refreshJobs, 1500);
+// ---------- старт ----------
+bindRange("bWidth"); bindRange("bMargin"); bindRange("sSize"); bindRange("sPos");
+bindRange("cTitleSize"); bindRange("cShare", (v) => Math.round(v * 100) + "%"); bindRange("cGameX", (v) => Math.round(v * 100) + "%");
+(async () => {
+  try {
+    await loadStatus();
+    fillSelects();
+    applyCampaignDefaults();
+    fillSettings();
+    loadMemes();
+  } catch (e) { toast("Не удалось подключиться к программе: " + e.message, true); }
+  openTab("new");
+  refreshJobs();
+  setInterval(refreshJobs, 1500);
+})();

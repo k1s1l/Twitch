@@ -134,3 +134,39 @@ label.check input { accent-color: var(--accent); width: 16px; height: 16px; }
   border: 1px solid var(--line); padding: 10px 18px; border-radius: 10px; transition: .25s; opacity: 0; z-index: 9; }
 .toast.show { transform: translateX(-50%); opacity: 1; }
 .toast.err { border-color: var(--err); }
+
+/* ---- оформление, мемы, предпросмотр, разметка ---- */
+#stylePanel { border-top: 1px solid var(--line); margin-top: 18px; padding-top: 4px; }
+#stylePanel h3 { margin-top: 14px; }
+.small { font-size: 12px; }
+.grow { flex: 1; }
+.actions { margin-top: 14px; }
+.actions .btn { padding: 12px 16px; font-size: 15px; }
+textarea { width: 100%; background: var(--panel2); border: 1px solid var(--line); color: var(--text); border-radius: 9px;
+  padding: 9px 11px; font: inherit; outline: none; resize: vertical; margin-top: 5px; }
+textarea:focus { border-color: var(--accent); }
+details { margin: 10px 0; background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; }
+details summary { cursor: pointer; font-weight: 600; }
+.chat-grid { grid-template-columns: 1fr 2fr; }
+
+.memes { display: grid; grid-template-columns: repeat(auto-fill, minmax(78px, 1fr)); gap: 8px; margin-top: 6px; }
+.meme { position: relative; aspect-ratio: 1; border-radius: 9px; overflow: hidden; background: #000; border: 2px solid transparent; cursor: pointer; }
+.meme img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.meme.sel { border-color: var(--accent); }
+.meme .vid { position: absolute; left: 4px; bottom: 4px; background: #000b; color: #fff; font-size: 10px; padding: 1px 5px; border-radius: 4px; }
+.meme .x { position: absolute; top: 3px; right: 3px; width: 20px; height: 20px; border-radius: 50%; border: 0; background: #000b; color: #fff; cursor: pointer; line-height: 20px; padding: 0; }
+.meme.add { display: grid; place-items: center; border: 2px dashed var(--line); background: none; color: var(--muted); font-size: 12px; text-align: center; }
+.meme.add:hover { border-color: var(--accent); color: var(--text); }
+
+.rect { position: absolute; pointer-events: none; }
+.rect.cam { border: 2px solid var(--accent2); background: #9146ff33; }
+.rect.ad { border: 2px solid var(--err); background: repeating-linear-gradient(45deg, #ff5c6c44 0 8px, #ff5c6c11 8px 16px); }
+.rect span { position: absolute; top: 2px; left: 4px; font-size: 11px; font-weight: 700; color: #fff; text-shadow: 0 0 3px #000; }
+.ad-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.ad-list .chip { background: #ff5c6c22; color: var(--err); border-radius: 99px; padding: 3px 10px; font-size: 12px; cursor: pointer; }
+
+.clip input.ctitle { margin: 6px 0 2px; padding: 6px 8px; font-size: 12px; }
+
+.modal { position: fixed; inset: 0; background: #000c; display: grid; place-items: center; z-index: 8; }
+.modal-box { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.modal-box img { height: min(78vh, 900px); aspect-ratio: 9/16; object-fit: contain; border-radius: 10px; background: #000; }

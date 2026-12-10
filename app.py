@@ -34,7 +34,7 @@ from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from clipper import pipeline, twitch
+from clipper import overlays, pipeline, render, twitch
 
 ROOT = pipeline.ROOT
 WEB = pipeline.BUNDLE / "web"
@@ -44,7 +44,7 @@ PORT = int(os.environ.get("CLIPPER_PORT", "8765"))
 DESKTOP = False
 
 pipeline.ensure_user_files()
-for d in (pipeline.OUTPUT, UPLOADS):
+for d in (pipeline.OUTPUT, UPLOADS, pipeline.MEMES):
     d.mkdir(parents=True, exist_ok=True)
 pipeline.load_env()
 
@@ -85,11 +85,7 @@ def worker():
             save_jobs()
 
         try:
-            cfg = pipeline.load_config()
-            cfg["layout"] = job.get("layout") or cfg.get("layout", "blur")
-            if job.get("subs") is False:
-                cfg["subtitles"]["enabled"] = False
-            out = pipeline.process(job, cfg, log=log)
+            out = pipeline.process(job, pipeline.load_config(), log=log)
             job["video"] = out.relative_to(pipeline.OUTPUT).as_posix()
             job["status"], job["stage"] = "done", "Готово"
         except Exception as e:
@@ -98,16 +94,22 @@ def worker():
         save_jobs()
 
 
-def add_job(item: dict) -> dict:
-    jid = uuid.uuid4().hex[:8]
+def make_job(item: dict) -> dict:
+    """Задание из того, что прислал интерфейс (без постановки в очередь)."""
     job = {
-        "id": jid,
+        "id": uuid.uuid4().hex[:8],
         "kind": item["kind"],
         "title": (item.get("title") or "").strip() or "clip",
         "start": pipeline.parse_time(item.get("start")),
         "end": pipeline.parse_time(item.get("end")),
-        "layout": item.get("layout"),
-        "subs": item.get("subs", True),
+        "campaign": item.get("campaign"),
+        "layout": item.get("layout") or None,
+        "subs": item.get("subs"),
+        "title_on_video": item.get("title_on_video"),
+        "title_style": item.get("title_style") or None,
+        "chat_nick": (item.get("chat_nick") or "").strip(),
+        "chat_text": (item.get("chat_text") or "").strip(),
+        "meme": item.get("meme") or None,
         "folder": item.get("folder") or "my_videos",
         "tags": item.get("tags") or [],
         "source": item.get("url") or item.get("name") or "",
@@ -120,14 +122,19 @@ def add_job(item: dict) -> dict:
     if job["kind"] == "url":
         job["url"] = item["url"]
     else:
-        path = UPLOADS / item["upload_id"]
-        if not path.exists():
+        path = UPLOADS / Path(item.get("upload_id") or "").name
+        if not item.get("upload_id") or not path.exists():
             raise HTTPException(400, "Загруженный файл не найден, загрузи его снова")
         job["path"] = str(path)
+    return job
+
+
+def add_job(item: dict) -> dict:
+    job = make_job(item)
     with lock:
-        jobs[jid] = job
+        jobs[job["id"]] = job
     save_jobs()
-    work_q.put(jid)
+    work_q.put(job["id"])
     return job
 
 
@@ -140,6 +147,8 @@ def status():
         "groq": bool(os.environ.get("GROQ_API_KEY")),
         "banner": (ROOT / pipeline.load_config()["banner"]["path"]).exists(),
         "desktop": DESKTOP,
+        "layouts": render.LAYOUTS,
+        "title_styles": {k: v["label"] for k, v in overlays.STYLES.items()},
         "config": pipeline.load_config(),
     }
 
@@ -271,6 +280,62 @@ def open_folder(body: dict):
     return {"ok": True}
 
 
+@app.get("/api/memes")
+def list_memes():
+    items = []
+    for p in sorted(pipeline.MEMES.iterdir(), key=lambda x: x.stat().st_mtime, reverse=True):
+        if p.suffix.lower() in pipeline.MEDIA_EXT:
+            items.append({"name": p.name, "video": p.suffix.lower() not in render.IMAGE_EXT})
+    return {"memes": items}
+
+
+@app.post("/api/memes")
+def add_meme(file: UploadFile = File(...)):
+    name = Path(file.filename or "meme").name
+    stem, ext = Path(name).stem[:40] or "meme", Path(name).suffix.lower()
+    if ext not in pipeline.MEDIA_EXT:
+        raise HTTPException(400, "Нужна картинка (png, jpg, gif) или видео (mp4, mov, webm)")
+    dest = pipeline.MEMES / f"{stem}{ext}"
+    i = 2
+    while dest.exists():
+        dest = pipeline.MEMES / f"{stem}_{i}{ext}"
+        i += 1
+    with open(dest, "wb") as f:
+        shutil.copyfileobj(file.file, f)
+    return {"name": dest.name}
+
+
+@app.delete("/api/memes/{name}")
+def del_meme(name: str):
+    (pipeline.MEMES / Path(name).name).unlink(missing_ok=True)
+    return {"ok": True}
+
+
+@app.get("/api/memes/{name}/thumb")
+def meme_thumb(name: str):
+    p = pipeline.MEMES / Path(name).name
+    if not p.exists():
+        raise HTTPException(404)
+    if p.suffix.lower() in render.IMAGE_EXT:
+        return FileResponse(p)
+    try:
+        return Response(pipeline.frame_from(p, 0.5), media_type="image/jpeg")
+    except Exception:
+        raise HTTPException(400)
+
+
+@app.post("/api/preview")
+def preview(item: dict):
+    job = make_job(item)
+    try:
+        return Response(pipeline.preview(job, pipeline.load_config()), media_type="image/jpeg",
+                        headers={"Cache-Control": "no-store"})
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(400, f"Не получилось сделать предпросмотр: {e}")
+
+
 @app.post("/api/reveal")
 def reveal(body: dict):
     """Открывает папку и выделяет в ней готовое видео."""
@@ -321,7 +386,16 @@ def selftest() -> int:
         return "ass ok"
     check("ffmpeg filters", filters)
     check("yt_dlp", lambda: __import__("yt_dlp").version.__version__)
-    check("config", lambda: pipeline.load_config()["layout"])
+    check("config", lambda: pipeline.load_config()["campaign"])
+
+    def title():
+        img = overlays.render_title("Тест заголовка 😭", "green")
+        assert img is not None and img.width > 100
+        font_ok = (overlays.FONT_DIR / "Montserrat.ttf").exists()
+        assert font_ok, f"нет шрифта в {overlays.FONT_DIR}"
+        emoji = overlays.emoji_image("😭", 60)
+        return "шрифт ok, эмодзи " + ("ok" if emoji is not None else "НЕТ (будут без эмодзи)")
+    check("title", title)
 
     def window():
         import webview  # noqa

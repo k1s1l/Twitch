@@ -59,7 +59,7 @@ jobs:
           Get-Content dist\Clipper\selftest.txt
           if ($p.ExitCode -ne 0) { throw "selftest failed" }
           Remove-Item dist\Clipper\selftest.txt, dist\Clipper\config.json -ErrorAction SilentlyContinue
-          Remove-Item dist\Clipper\assets -Recurse -ErrorAction SilentlyContinue
+          Remove-Item dist\Clipper\assets, dist\Clipper\memes, dist\Clipper\output, dist\Clipper\work -Recurse -ErrorAction SilentlyContinue
 
       - name: Server smoke test
         shell: pwsh
@@ -78,7 +78,7 @@ jobs:
           Start-Sleep 1
           Write-Host "----- clipper.log -----"
           Get-Content dist\Clipper\clipper.log -ErrorAction SilentlyContinue
-          foreach ($x in "config.json","assets","output","work","clipper.log") { Remove-Item "dist\Clipper\$x" -Recurse -Force -ErrorAction SilentlyContinue }
+          foreach ($x in "config.json","assets","memes","output","work","clipper.log") { Remove-Item "dist\Clipper\$x" -Recurse -Force -ErrorAction SilentlyContinue }
           if (-not $ok) { throw "server smoke test failed" }
 
       - name: Pack

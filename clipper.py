@@ -24,12 +24,16 @@ def main():
     p.add_argument("--title")
     p.add_argument("--range", default=cfg.get("range", "24hr"), choices=sorted(twitch.RANGES))
     p.add_argument("--count", type=int, default=cfg.get("count", 5))
-    p.add_argument("--layout", choices=["blur", "split"], default=cfg.get("layout", "blur"))
+    p.add_argument("--layout", choices=["blur", "split", "three", "cam_meme", "meme"])
+    p.add_argument("--campaign", help="кампания из настроек, например zloy")
+    p.add_argument("--meme", help="файл из папки memes")
+    p.add_argument("--video-title", dest="video_title", help="заголовок на видео")
     p.add_argument("--no-subs", action="store_true")
     args = p.parse_args()
-    cfg["layout"] = args.layout
-    if args.no_subs:
-        cfg["subtitles"]["enabled"] = False
+    extra = {"layout": args.layout, "campaign": args.campaign, "meme": args.meme,
+             "subs": False if args.no_subs else None}
+    if args.video_title:
+        extra.update({"video_title": args.video_title, "title_on_video": True})
     if not shutil.which("ffmpeg"):
         sys.exit("FFmpeg не найден. Установи его (см. README) и перезапусти терминал.")
 
@@ -56,6 +60,7 @@ def main():
         sys.exit("Ничего не найдено. Попробуй --range 7d или проверь ник.")
 
     for i, job in enumerate(jobs, 1):
+        job.update(extra)
         print(f"[{i}/{len(jobs)}] {job['title']!r}")
         try:
             out = pipeline.process(job, cfg, log=lambda m: print("   " + m))

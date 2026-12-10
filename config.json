@@ -6,8 +6,8 @@
   "layout": "blur",
   "split": {
     "webcam": {
-      "x": 0.0,
-      "y": 0.0,
+      "x": 0,
+      "y": 0,
       "w": 0.25,
       "h": 0.3
     },
@@ -15,7 +15,7 @@
     "game_center_x": 0.5
   },
   "banner": {
-    "enabled": true,
+    "enabled": false,
     "path": "assets/banner.png",
     "position": "top",
     "width": 900,
@@ -38,5 +38,64 @@
     "стрим",
     "нарезка",
     "моменты"
-  ]
+  ],
+  "campaigns": {
+    "zloy": {
+      "name": "ZLOY (Злой)",
+      "channel": "zloyn",
+      "description": "{title} {hashtags}\n\ntwitch: twitch.tv/{channel}",
+      "hashtags": [
+        "злой",
+        "zloy",
+        "нарезки"
+      ],
+      "layout": "split",
+      "subtitles": false,
+      "title_on_video": true,
+      "title_style": "yellow",
+      "title_size": 74,
+      "webcam": {
+        "x": 0,
+        "y": 0,
+        "w": 0.3,
+        "h": 0.4
+      },
+      "webcam_height_share": 0.5,
+      "game_center_x": 0.5,
+      "blur_regions": [
+        {
+          "x": 0.699,
+          "y": 0.847,
+          "w": 0.28,
+          "h": 0.129
+        }
+      ]
+    },
+    "default": {
+      "name": "Без кампании",
+      "channel": "",
+      "description": "{title} {hashtags}",
+      "hashtags": [
+        "twitch",
+        "стрим",
+        "нарезка",
+        "моменты"
+      ],
+      "layout": "blur",
+      "subtitles": true,
+      "title_on_video": false,
+      "title_style": "yellow",
+      "title_size": 74,
+      "webcam": {
+        "x": 0,
+        "y": 0,
+        "w": 0.25,
+        "h": 0.3
+      },
+      "webcam_height_share": 0.4,
+      "game_center_x": 0.5,
+      "blur_regions": []
+    }
+  },
+  "campaign": "zloy"
 }

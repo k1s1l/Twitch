@@ -23,11 +23,16 @@
     <!-- НОВОЕ ВИДЕО -->
     <div class="tab" id="tab-new">
       <div class="seg" id="srcSeg">
-        <button data-src="file" class="active">Файл с компа</button>
-        <button data-src="url">Ссылка</button>
+        <button data-src="url" class="active">Ссылка</button>
+        <button data-src="file">Файл с компа</button>
       </div>
 
-      <div id="srcFile">
+      <div id="srcUrl">
+        <input type="text" id="urlInput" placeholder="https://www.twitch.tv/videos/...  или ссылка на клип">
+        <p class="hint">Запись стрима (VOD) или клип. Для длинного стрима укажи время: скачается только этот кусок.</p>
+      </div>
+
+      <div id="srcFile" class="hidden">
         <label class="drop" id="drop">
           <input type="file" id="fileInput" accept="video/*,.mkv,.flv,.ts" hidden>
           <div class="drop-text">Перетащи видео сюда или нажми, чтобы выбрать</div>
@@ -39,35 +44,17 @@
             <button class="link" id="fileChange">другой файл</button></div>
           <video id="localVideo" controls preload="metadata"></video>
           <div class="row mark">
-            <button class="btn ghost" id="markStart">⟵ Начало здесь</button>
-            <button class="btn ghost" id="markEnd">Конец здесь ⟶</button>
-            <button class="btn ghost" id="markCam" title="Взять этот кадр для разметки вебки">Разметить вебку</button>
+            <button class="btn" id="markStart">⟵ Начало здесь</button>
+            <button class="btn" id="markEnd">Конец здесь ⟶</button>
+            <button class="btn" id="markCam" title="Взять этот кадр, чтобы отметить вебку и рекламу">Отметить вебку / рекламу</button>
           </div>
         </div>
-      </div>
-
-      <div id="srcUrl" class="hidden">
-        <input type="text" id="urlInput" placeholder="https://www.twitch.tv/videos/...  или ссылка на клип">
-        <p class="hint">Запись стрима (VOD), клип Twitch или YouTube. Для длинного стрима укажи время: скачается только этот кусок.</p>
       </div>
 
       <div class="grid2">
         <label>С (необязательно)<input type="text" id="tStart" placeholder="1:23:10"></label>
         <label>По (необязательно)<input type="text" id="tEnd" placeholder="1:23:55"></label>
       </div>
-      <label>Заголовок для TikTok<input type="text" id="title" placeholder="Например: Он такого не ожидал"></label>
-      <div class="grid2">
-        <label>Вид
-          <select id="layout">
-            <option value="">как в настройках</option>
-            <option value="blur">Видео на размытом фоне</option>
-            <option value="split">Вебка сверху, игра снизу</option>
-          </select>
-        </label>
-        <label class="check"><input type="checkbox" id="subs" checked> Субтитры</label>
-      </div>
-      <button class="btn primary big" id="makeBtn">Сделать видео</button>
-      <p class="hint" id="makeHint"></p>
     </div>
 
     <!-- ТОП-КЛИПЫ -->
@@ -84,35 +71,100 @@
       </div>
       <div class="row between top-actions hidden" id="topActions">
         <label class="check"><input type="checkbox" id="selAll"> выбрать все</label>
-        <button class="btn primary" id="makeSelected">Сделать выбранные</button>
+        <span class="muted small">У выбранных клипов можно поправить заголовок</span>
       </div>
       <div class="clips" id="clips"></div>
     </div>
 
+    <!-- ОФОРМЛЕНИЕ (общее для «Новое видео» и «Топ-клипы») -->
+    <div id="stylePanel">
+      <h3>Оформление</h3>
+      <div class="grid2">
+        <label>Кампания<select id="jCampaign"></select></label>
+        <label>Вид<select id="jLayout"></select></label>
+      </div>
+
+      <div id="memeBox" class="hidden">
+        <label>Мем снизу</label>
+        <div class="memes" id="memePicker"></div>
+        <p class="hint">Картинка или видео. Загружается один раз и остаётся в библиотеке.</p>
+      </div>
+
+      <label id="titleLabel">Заголовок<input type="text" id="title" placeholder="Например: Злой заказывает еду на инглише 😭"></label>
+      <div class="grid2">
+        <label class="check"><input type="checkbox" id="jTitleOn"> Заголовок на видео</label>
+        <label>Стиль заголовка<select id="jTitleStyle"></select></label>
+      </div>
+
+      <details id="chatBox">
+        <summary>Сообщение из чата <span class="muted small">(необязательно)</span></summary>
+        <div class="grid2 chat-grid">
+          <label>Ник<input type="text" id="chatNick" placeholder="X1LORD_"></label>
+          <label>Сообщение<input type="text" id="chatText" placeholder="привет можешь ответить в приложении MAX?"></label>
+        </div>
+      </details>
+
+      <label class="check"><input type="checkbox" id="jSubs"> Субтитры по словам</label>
+
+      <div class="row actions">
+        <button class="btn" id="previewBtn">Предпросмотр</button>
+        <button class="btn primary grow" id="makeBtn">Сделать видео</button>
+      </div>
+      <p class="hint" id="makeHint"></p>
+    </div>
+
     <!-- НАСТРОЙКИ -->
     <div class="tab hidden" id="tab-settings">
-      <h3>Вид по умолчанию</h3>
-      <div class="layouts">
-        <label class="lay"><input type="radio" name="lay" value="blur">
-          <div class="lay-pic blur"><i></i></div>Размытый фон</label>
-        <label class="lay"><input type="radio" name="lay" value="split">
-          <div class="lay-pic split"><i></i><i></i></div>Вебка + игра</label>
+      <h3>Кампания</h3>
+      <div class="row">
+        <select id="campSel"></select>
+        <button class="btn" id="campNew">+ Новая</button>
+        <button class="btn danger" id="campDel">Удалить</button>
       </div>
+      <div class="grid2">
+        <label>Название<input type="text" id="cName"></label>
+        <label>Twitch-канал стримера<input type="text" id="cChannel" placeholder="zloyn"></label>
+      </div>
+      <label>Шаблон описания для TikTok
+        <textarea id="cDesc" rows="3"></textarea>
+      </label>
+      <p class="hint">{title} — заголовок, {hashtags} — хэштеги, {channel} — Twitch-канал. Проверь, что здесь есть всё, что требует кампания.</p>
+      <label>Хэштеги через пробел<input type="text" id="cTags"></label>
+      <div class="grid3">
+        <label>Вид по умолчанию<select id="cLayout"></select></label>
+        <label>Стиль заголовка<select id="cTitleStyle"></select></label>
+        <label>Размер заголовка <output id="cTitleSizeO"></output><input type="range" id="cTitleSize" min="40" max="110"></label>
+      </div>
+      <label class="check"><input type="checkbox" id="cTitleOn"> Заголовок на видео по умолчанию</label>
+      <label class="check"><input type="checkbox" id="cSubs"> Субтитры по умолчанию</label>
 
-      <h3>Где у стримера вебка</h3>
-      <p class="hint">Нужно для вида «Вебка + игра». Нажми «Вебка» на клипе во вкладке «Топ-клипы» или «Разметить вебку» у своего файла, потом выдели вебку мышкой.</p>
+      <h3>Вебка и реклама на стриме</h3>
+      <p class="hint">Возьми кадр: кнопка «Кадр» на клипе в «Топ-клипах» или «Отметить вебку / рекламу» у своего файла. Потом выдели мышкой.</p>
+      <div class="seg" id="markMode">
+        <button data-mode="cam" class="active">Выделить вебку</button>
+        <button data-mode="ad">Замазать рекламу</button>
+      </div>
       <div class="cam-box" id="camBox">
         <img id="camImg" alt="">
-        <div class="cam-rect" id="camRect"></div>
+        <div id="rects"></div>
         <div class="cam-empty" id="camEmpty">Кадр ещё не выбран</div>
       </div>
+      <div id="adList" class="ad-list"></div>
+      <div class="grid2">
+        <label>Высота вебки <output id="cShareO"></output><input type="range" id="cShare" min="0.25" max="0.6" step="0.01"></label>
+        <label>Сдвиг игры по горизонтали <output id="cGameXO"></output><input type="range" id="cGameX" min="0" max="1" step="0.01"></label>
+      </div>
+
+      <h3>Библиотека мемов</h3>
+      <div class="memes" id="memeLib"></div>
 
       <h3>Баннер</h3>
+      <p class="hint">Большинство кампаний (ZLOY, Эвелон) просят наоборот убирать рекламу, поэтому баннер выключен.</p>
       <div class="banner-row">
         <div class="banner-prev" id="bannerPrev"><span class="muted">нет баннера</span></div>
         <div>
-          <label class="btn ghost">Загрузить картинку<input type="file" id="bannerFile" accept="image/*" hidden></label>
-          <button class="btn ghost" id="bannerDel">Убрать</button>
+          <label class="btn">Загрузить картинку<input type="file" id="bannerFile" accept="image/*" hidden></label>
+          <button class="btn" id="bannerDel">Убрать</button>
         </div>
       </div>
       <label class="check"><input type="checkbox" id="bEnabled"> Добавлять баннер</label>
@@ -124,9 +176,8 @@
 
       <h3>Субтитры</h3>
       <label>Ключ Groq (бесплатно на console.groq.com → API Keys)
-        <div class="row"><input type="password" id="groqKey" placeholder="gsk_..."><button class="btn ghost" id="saveKey">Сохранить ключ</button></div>
+        <div class="row"><input type="password" id="groqKey" placeholder="gsk_..."><button class="btn" id="saveKey">Сохранить ключ</button></div>
       </label>
-      <label class="check"><input type="checkbox" id="sEnabled"> Включены</label>
       <div class="grid3">
         <label>Шрифт<input type="text" id="sFont"></label>
         <label>Размер <output id="sSizeO"></output><input type="range" id="sSize" min="40" max="140"></label>
@@ -149,18 +200,26 @@
         <label>Макс. длина клипа, сек<input type="number" id="maxDur" min="5"></label>
         <label>Мин. просмотров<input type="number" id="minViews" min="0"></label>
       </div>
-      <label>Хэштеги через пробел<input type="text" id="hashtags"></label>
       <button class="btn primary big" id="saveSettings">Сохранить настройки</button>
     </div>
   </section>
 
   <section class="right">
     <div class="row between"><h2>Готовые видео</h2>
-      <button class="btn ghost" id="openOut">Открыть папку</button></div>
+      <button class="btn" id="openOut">Открыть папку</button></div>
     <div id="jobs"><p class="muted" id="noJobs">Пока пусто. Сделай первое видео слева.</p></div>
   </section>
 </main>
 
+<div class="modal hidden" id="previewModal">
+  <div class="modal-box">
+    <img id="previewImg" alt="">
+    <div class="row between"><span class="muted small">Так будет выглядеть кадр видео</span>
+      <button class="btn" id="previewClose">Закрыть</button></div>
+  </div>
+</div>
+
+<input type="file" id="memeFile" accept="image/*,video/*" hidden>
 <div class="toast" id="toast"></div>
 <script src="app.js"></script>
 </body>

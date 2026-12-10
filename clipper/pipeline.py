@@ -7,7 +7,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from clipper import render, subtitles, twitch
+from clipper import overlays, render, subtitles, twitch
 
 if getattr(sys, "frozen", False):
     # Собранная программа (Clipper.exe): встроенные файлы внутри, данные пользователя рядом с exe
@@ -21,6 +21,41 @@ if (BUNDLE / "bin").exists():
     os.environ["PATH"] = str(BUNDLE / "bin") + os.pathsep + os.environ.get("PATH", "")
 
 CONFIG = ROOT / "config.json"
+MEMES = ROOT / "memes"
+MEDIA_EXT = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp4", ".mov", ".webm", ".mkv"}
+
+DEFAULT_CAMPAIGNS = {
+    "zloy": {
+        "name": "ZLOY (Злой)",
+        "channel": "zloyn",
+        "description": "{title} {hashtags}\n\ntwitch: twitch.tv/{channel}",
+        "hashtags": ["злой", "zloy", "нарезки"],
+        "layout": "split",
+        "subtitles": False,
+        "title_on_video": True,
+        "title_style": "yellow",
+        "title_size": 74,
+        "webcam": {"x": 0.0, "y": 0.0, "w": 0.3, "h": 0.4},
+        "webcam_height_share": 0.5,
+        "game_center_x": 0.5,
+        "blur_regions": [],
+    },
+    "default": {
+        "name": "Без кампании",
+        "channel": "",
+        "description": "{title} {hashtags}",
+        "hashtags": ["twitch", "стрим", "нарезка", "моменты"],
+        "layout": "blur",
+        "subtitles": True,
+        "title_on_video": False,
+        "title_style": "yellow",
+        "title_size": 74,
+        "webcam": {"x": 0.0, "y": 0.0, "w": 0.25, "h": 0.3},
+        "webcam_height_share": 0.4,
+        "game_center_x": 0.5,
+        "blur_regions": [],
+    },
+}
 OUTPUT = ROOT / "output"
 WORK = ROOT / "work"
 
@@ -55,7 +90,64 @@ def ensure_user_files():
 
 
 def load_config() -> dict:
-    return json.loads(CONFIG.read_text(encoding="utf-8"))
+    cfg = json.loads(CONFIG.read_text(encoding="utf-8"))
+    if "campaigns" not in cfg:  # обновление со старой версии настроек
+        cfg["campaigns"] = json.loads(json.dumps(DEFAULT_CAMPAIGNS))
+        old = cfg["campaigns"]["default"]
+        old.update({"layout": cfg.get("layout", "blur"), "hashtags": cfg.get("hashtags", old["hashtags"])})
+        old.update({k: v for k, v in cfg.get("split", {}).items() if k in old})
+        old["subtitles"] = cfg.get("subtitles", {}).get("enabled", True)
+        cfg["campaign"] = "zloy"
+        cfg.setdefault("banner", {})["enabled"] = False  # кампании просят не добавлять рекламу
+        save_config(cfg)
+    for cid, camp in DEFAULT_CAMPAIGNS.items():  # новые поля по умолчанию
+        if cid in cfg["campaigns"]:
+            for k, v in camp.items():
+                cfg["campaigns"][cid].setdefault(k, v)
+    return cfg
+
+
+def campaign(cfg: dict, cid: str | None = None) -> dict:
+    cid = cid or cfg.get("campaign", "default")
+    return cfg["campaigns"].get(cid) or next(iter(cfg["campaigns"].values()))
+
+
+def effective_config(cfg: dict, job: dict) -> dict:
+    """Общие настройки + настройки кампании + выбор в конкретном задании."""
+    cfg = json.loads(json.dumps(cfg))
+    camp = campaign(cfg, job.get("campaign"))
+    cfg["layout"] = job.get("layout") or camp.get("layout", "blur")
+    cfg["split"] = {"webcam": camp["webcam"], "webcam_height_share": camp["webcam_height_share"],
+                    "game_center_x": camp["game_center_x"]}
+    cfg["blur_regions"] = camp.get("blur_regions", [])
+    subs = job.get("subs")
+    cfg["subtitles"]["enabled"] = camp.get("subtitles", True) if subs is None else bool(subs)
+    return cfg
+
+
+def make_overlay(job: dict, cfg: dict, dest: Path) -> Path | None:
+    """Заголовок на видео + сообщение из чата одной картинкой."""
+    camp = campaign(cfg, job.get("campaign"))
+    show_title = job.get("title_on_video")
+    show_title = camp.get("title_on_video", False) if show_title is None else show_title
+    title_text = job.get("video_title") or job.get("title", "")
+    title_img = overlays.render_title(
+        title_text, job.get("title_style") or camp.get("title_style", "yellow"),
+        max_size=int(camp.get("title_size", 74))) if show_title else None
+    chat_img = overlays.render_chat(job.get("chat_nick", ""), job.get("chat_text", ""))
+    img = overlays.compose(title_img, chat_img)
+    if img is None:
+        return None
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    img.save(dest)
+    return dest
+
+
+def meme_path(name: str | None) -> Path | None:
+    if not name:
+        return None
+    p = MEMES / Path(name).name
+    return p if p.exists() else None
 
 
 def save_config(cfg: dict):
@@ -78,8 +170,16 @@ def safe_name(text: str) -> str:
 
 
 def description(job: dict, cfg: dict) -> str:
-    tags = [*job.get("tags", []), *cfg.get("hashtags", [])]
-    return f"{job['title']} " + " ".join("#" + re.sub(r"\s+", "", t) for t in tags)
+    camp = campaign(cfg, job.get("campaign"))
+    tags = []
+    for t in [*camp.get("hashtags", []), *job.get("tags", [])]:
+        t = "#" + re.sub(r"[\s#]+", "", t)
+        if len(t) > 1 and t.lower() not in [x.lower() for x in tags]:
+            tags.append(t)
+    text = camp.get("description") or "{title} {hashtags}"
+    text = text.replace("{title}", job.get("title", "")).replace("{hashtags}", " ".join(tags))
+    text = text.replace("{channel}", camp.get("channel", ""))
+    return re.sub(r"[ \t]+\n", "\n", text).strip()
 
 
 def cut_local(src: Path, dest: Path, start, end) -> Path:
@@ -103,6 +203,8 @@ def process(job: dict, cfg: dict, log=print) -> Path:
     final = out_dir / f"{name}.mp4"
     work = WORK / job["id"]
 
+    base_cfg = cfg
+    cfg = effective_config(cfg, job)
     banner = ROOT / cfg["banner"]["path"]
     banner = banner if (cfg["banner"].get("enabled", True) and banner.exists()) else None
 
@@ -125,15 +227,38 @@ def process(job: dict, cfg: dict, log=print) -> Path:
             words = subtitles.transcribe(audio, api_key, sub_cfg.get("language", "ru"))
             if words:
                 subs = subtitles.write_ass(words, work / "subs.ass", sub_cfg)
+        overlay = make_overlay(job, base_cfg, work / "overlay.png")
         log("Рендер видео")
-        render.render(src, final, cfg, banner, subs)
-        text = description(job, cfg)
+        render.render(src, final, cfg, banner, subs, meme=meme_path(job.get("meme")), overlay=overlay)
+        text = description(job, base_cfg)
         (out_dir / f"{name}.txt").write_text(
             f"{text}\n\nИсточник: {job.get('source', '')}\n", encoding="utf-8")
         job["description"] = text
         return final
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+
+def preview(job: dict, cfg: dict) -> bytes:
+    """Кадр будущего видео в формате jpg — для предпросмотра оформления."""
+    import hashlib
+    eff = effective_config(cfg, job)
+    start = job.get("start") or 0
+    key = hashlib.md5(f"{job.get('url') or job.get('path')}|{start}".encode()).hexdigest()[:12]
+    work = WORK / "preview" / key
+    work.mkdir(parents=True, exist_ok=True)
+    if job["kind"] == "file":
+        src, at = Path(job["path"]), start + 1
+    else:
+        cached = list(work.glob("source.*"))
+        src = cached[0] if cached else twitch.download(job["url"], work, start, start + 3)
+        at = 1
+    banner = ROOT / cfg["banner"]["path"]
+    banner = banner if (cfg["banner"].get("enabled", True) and banner.exists()) else None
+    overlay = make_overlay(job, cfg, work / "overlay.png")
+    out = work / "preview.jpg"
+    render.still(src, out, eff, at=at, banner=banner, meme=meme_path(job.get("meme")), overlay=overlay)
+    return out.read_bytes()
 
 
 def frame_from(src: Path, at: float = 1.0) -> bytes:
