@@ -44,6 +44,7 @@ JOBS_FILE = pipeline.OUTPUT / "jobs.json"
 ANALYSES = pipeline.OUTPUT / "analyses"
 PORT = int(os.environ.get("CLIPPER_PORT", "8765"))
 DESKTOP = False
+VERSION = "1.3"
 
 pipeline.ensure_user_files()
 for d in (pipeline.OUTPUT, UPLOADS, pipeline.MEMES, ANALYSES):
@@ -51,6 +52,16 @@ for d in (pipeline.OUTPUT, UPLOADS, pipeline.MEMES, ANALYSES):
 pipeline.load_env()
 
 app = FastAPI(title="Clipper")
+
+
+@app.middleware("http")
+async def no_cache(request, call_next):
+    # Окно программы (WebView2) запоминает старые файлы интерфейса: после обновления
+    # пользователь видел прежнюю версию. Запрещаем кэш для всего, кроме готовых видео.
+    resp = await call_next(request)
+    if not request.url.path.startswith("/media"):
+        resp.headers["Cache-Control"] = "no-store"
+    return resp
 jobs: dict[str, dict] = {}
 lock = threading.Lock()
 work_q: "queue.Queue[str]" = queue.Queue()
@@ -149,6 +160,7 @@ def status():
         "groq": bool(os.environ.get("GROQ_API_KEY")),
         "banner": (ROOT / pipeline.load_config()["banner"]["path"]).exists(),
         "desktop": DESKTOP,
+        "version": VERSION,
         "layouts": render.LAYOUTS,
         "title_styles": {k: v["label"] for k, v in overlays.STYLES.items()},
         "config": pipeline.load_config(),
@@ -505,7 +517,7 @@ def main():
     load_jobs()
     threading.Thread(target=worker, daemon=True).start()
     port = free_port(PORT)
-    url = f"http://127.0.0.1:{port}"
+    url = f"http://127.0.0.1:{port}/?v={VERSION}"
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
     print(f"\n  Clipper запущен: {url}\n  Не закрывай это окно, пока работаешь.\n")
 
