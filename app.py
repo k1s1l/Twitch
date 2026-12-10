@@ -44,7 +44,7 @@ JOBS_FILE = pipeline.OUTPUT / "jobs.json"
 ANALYSES = pipeline.OUTPUT / "analyses"
 PORT = int(os.environ.get("CLIPPER_PORT", "8765"))
 DESKTOP = False
-VERSION = "1.3"
+VERSION = "1.4"
 
 pipeline.ensure_user_files()
 for d in (pipeline.OUTPUT, UPLOADS, pipeline.MEMES, ANALYSES):

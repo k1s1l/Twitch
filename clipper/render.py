@@ -106,7 +106,11 @@ def build(src: Path, cfg: dict, meme: Path | None = None, overlay: Path | None =
         if w < 8 or h < 8:
             continue
         rad = max(2, min(40, min(w, h) // 4))
-        f.append(f"[{last}]split[bb{i}a][bb{i}b];[bb{i}b]crop={w}:{h}:{x}:{y},boxblur={rad}:4[bb{i}c];"
+        # Радиус для цвета (chroma) обязан быть меньше половины цветовой плоскости,
+        # а она вдвое меньше кадра: новые FFmpeg иначе падают на маленьких областях.
+        crad = max(0, min(rad, min(w, h) // 4 - 1))
+        f.append(f"[{last}]split[bb{i}a][bb{i}b];[bb{i}b]crop={w}:{h}:{x}:{y},"
+                 f"boxblur=luma_radius={rad}:luma_power=4:chroma_radius={crad}:chroma_power=4[bb{i}c];"
                  f"[bb{i}a][bb{i}c]overlay={x}:{y}[bb{i}]")
         last = f"bb{i}"
     f.append(f"[{last}]fps={FPS}[srcv]")
@@ -178,7 +182,11 @@ def build(src: Path, cfg: dict, meme: Path | None = None, overlay: Path | None =
 def _run(cmd, cwd=None):
     r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
     if r.returncode != 0:
-        raise RuntimeError("FFmpeg: " + (r.stderr.strip().splitlines() or ["неизвестная ошибка"])[-1])
+        lines = r.stderr.strip().splitlines() or ["неизвестная ошибка"]
+        # Последняя строка обычно общая («Nothing was written...»), настоящая причина выше.
+        real = next((l for l in lines if any(k in l for k in ("Invalid", "No such", "not found",
+                     "Unknown", "Permission", "Error opening", "does not contain"))), lines[-1])
+        raise RuntimeError("FFmpeg: " + real)
 
 
 def render(src: Path, out: Path, cfg: dict, banner: Path | None = None, subs: Path | None = None,
