@@ -2,6 +2,7 @@
 import json
 import os
 import queue
+import re
 import shutil
 import socket
 import subprocess
@@ -34,17 +35,18 @@ from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from clipper import overlays, pipeline, render, twitch
+from clipper import moments, overlays, pipeline, render, twitch
 
 ROOT = pipeline.ROOT
 WEB = pipeline.BUNDLE / "web"
 UPLOADS = pipeline.WORK / "uploads"
 JOBS_FILE = pipeline.OUTPUT / "jobs.json"
+ANALYSES = pipeline.OUTPUT / "analyses"
 PORT = int(os.environ.get("CLIPPER_PORT", "8765"))
 DESKTOP = False
 
 pipeline.ensure_user_files()
-for d in (pipeline.OUTPUT, UPLOADS, pipeline.MEMES):
+for d in (pipeline.OUTPUT, UPLOADS, pipeline.MEMES, ANALYSES):
     d.mkdir(parents=True, exist_ok=True)
 pipeline.load_env()
 
@@ -277,6 +279,92 @@ def open_folder(body: dict):
         subprocess.Popen(["open", str(p)])
     else:
         subprocess.Popen(["xdg-open", str(p)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return {"ok": True}
+
+
+# ---------- ИИ-поиск моментов ----------
+analysis = {"status": "idle"}  # текущий/последний анализ
+analysis_lock = threading.Lock()
+
+
+@app.get("/api/vods")
+def vods(channel: str):
+    channel = channel.strip().lstrip("@").split("/")[-1]
+    try:
+        return {"channel": channel, "vods": moments.list_vods(channel)}
+    except Exception as e:
+        raise HTTPException(400, f"Не удалось получить записи: {e}")
+
+
+def _run_analysis(url: str, count: int, streamer: str):
+    def stage(text, frac):
+        analysis.update({"stage": text, "progress": round(frac, 3)})
+
+    try:
+        res = moments.analyze(url, api_key=os.environ.get("GROQ_API_KEY", ""), count=count, streamer=streamer,
+                              workdir=pipeline.WORK / "analyze", on_stage=stage)
+        res["streamer"] = streamer
+        (ANALYSES / f"{res['id']}.json").write_text(json.dumps(res, ensure_ascii=False), encoding="utf-8")
+        analysis.update({"status": "done", "id": res["id"], "stage": "Готово", "progress": 1})
+    except Exception as e:
+        analysis.update({"status": "error", "stage": f"Ошибка: {e}"})
+    finally:
+        shutil.rmtree(pipeline.WORK / "analyze", ignore_errors=True)
+
+
+@app.post("/api/analyze")
+def start_analysis(body: dict):
+    url = (body.get("url") or "").strip()
+    if not re.search(r"twitch\.tv/(videos/|[^/]+/v/)\d+", url):
+        raise HTTPException(400, "Нужна ссылка на запись стрима: https://www.twitch.tv/videos/...")
+    with analysis_lock:
+        if analysis.get("status") == "running":
+            raise HTTPException(409, "Уже идёт анализ другого стрима, дождись окончания")
+        analysis.clear()
+        analysis.update({"status": "running", "url": url, "stage": "Запускаю", "progress": 0, "started": time.time()})
+    count = max(4, min(30, int(body.get("count") or 12)))
+    threading.Thread(target=_run_analysis, args=(url, count, body.get("streamer") or ""), daemon=True).start()
+    return analysis
+
+
+@app.get("/api/analysis")
+def analysis_status():
+    return analysis
+
+
+@app.get("/api/analyses")
+def list_analyses():
+    out = []
+    for p in sorted(ANALYSES.glob("*.json"), key=lambda x: x.stat().st_mtime, reverse=True):
+        try:
+            d = json.loads(p.read_text(encoding="utf-8"))
+            out.append({k: d.get(k) for k in ("id", "title", "channel", "duration", "created", "ai")}
+                       | {"count": len(d.get("moments", []))})
+        except Exception:
+            continue
+    return {"analyses": out}
+
+
+@app.get("/api/analyses/{aid}")
+def get_analysis(aid: str):
+    p = ANALYSES / f"{Path(aid).name}.json"
+    if not p.exists():
+        raise HTTPException(404)
+    return json.loads(p.read_text(encoding="utf-8"))
+
+
+@app.delete("/api/analyses/{aid}")
+def del_analysis(aid: str):
+    (ANALYSES / f"{Path(aid).name}.json").unlink(missing_ok=True)
+    return {"ok": True}
+
+
+@app.post("/api/open-url")
+def open_url(body: dict):
+    url = body.get("url", "")
+    if not re.match(r"https://(www\.)?twitch\.tv/", url):
+        raise HTTPException(400)
+    webbrowser.open(url)
     return {"ok": True}
 
 

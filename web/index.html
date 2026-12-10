@@ -16,6 +16,7 @@
   <section class="left">
     <nav class="tabs">
       <button data-tab="new" class="active">Новое видео</button>
+      <button data-tab="ai">ИИ-поиск</button>
       <button data-tab="top">Топ-клипы</button>
       <button data-tab="settings">Настройки</button>
     </nav>
@@ -55,6 +56,38 @@
         <label>С (необязательно)<input type="text" id="tStart" placeholder="1:23:10"></label>
         <label>По (необязательно)<input type="text" id="tEnd" placeholder="1:23:55"></label>
       </div>
+    </div>
+
+    <!-- ИИ-ПОИСК -->
+    <div class="tab hidden" id="tab-ai">
+      <div class="row">
+        <input type="text" id="aiInput" placeholder="Ник стримера (zloyn) или ссылка на запись стрима">
+        <button class="btn primary" id="aiFind">Найти</button>
+      </div>
+      <p class="hint" id="aiKeyHint"></p>
+      <div class="vods" id="vodList"></div>
+
+      <div id="aiProgress" class="hidden">
+        <div class="row between"><b id="aiStage">Запускаю</b><span class="muted small" id="aiPct"></span></div>
+        <div class="bar"><div id="aiBar"></div></div>
+        <p class="hint">Звук двухчасового стрима анализируется 1–3 минуты. Можно пока делать другие видео.</p>
+      </div>
+
+      <div id="aiResult" class="hidden">
+        <div class="row between"><div><b id="aiTitle"></b><div class="muted small" id="aiMeta"></div></div>
+          <button class="link" id="aiBack">← другие записи</button></div>
+        <svg id="aiChart" class="chart" viewBox="0 0 1000 120" preserveAspectRatio="none"></svg>
+        <div class="row between top-actions">
+          <label class="check"><input type="checkbox" id="aiSelAll"> выбрать все</label>
+          <span class="muted small">Сначала посмотри момент на Twitch, потом отмечай</span>
+        </div>
+        <div id="aiMoments" class="moments"></div>
+      </div>
+
+      <details id="aiHistoryBox">
+        <summary>Прошлые анализы</summary>
+        <div id="aiHistory"></div>
+      </details>
     </div>
 
     <!-- ТОП-КЛИПЫ -->

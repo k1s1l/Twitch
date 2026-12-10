@@ -15,6 +15,10 @@ let memes = [];
 let selMeme = localStorage.getItem("meme") || null;
 let editCamp = null;        // id кампании, открытой в настройках
 let markMode = "cam";
+let hasKey = false;
+let aiData = null;          // результат анализа
+const aiSel = new Set();    // индексы выбранных моментов
+const aiTitles = {};
 const MEME_LAYOUTS = ["three", "cam_meme", "meme"];
 
 // ---------- утилиты ----------
@@ -58,12 +62,13 @@ function openTab(name) {
   $$(".tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
   $$(".tab").forEach((t) => t.classList.toggle("hidden", t.id !== "tab-" + name));
   $("#stylePanel").classList.toggle("hidden", name === "settings");
-  $("#titleLabel").classList.toggle("hidden", name === "top");
+  $("#titleLabel").classList.toggle("hidden", name === "top" || name === "ai");
   updateMakeBtn();
 }
 $$(".tabs button").forEach((b) => (b.onclick = () => openTab(b.dataset.tab)));
 function updateMakeBtn() {
-  $("#makeBtn").textContent = tab === "top" ? `Сделать выбранные (${selected.size})` : "Сделать видео";
+  $("#makeBtn").textContent = tab === "top" ? `Сделать выбранные (${selected.size})`
+    : tab === "ai" ? `Сделать выбранные (${aiSel.size})` : "Сделать видео";
 }
 
 $$("#srcSeg button").forEach((b) => (b.onclick = () => {
@@ -78,6 +83,9 @@ async function loadStatus() {
   const st = await api("/api/status");
   cfg = st.config;
   desktop = st.desktop;
+  hasKey = st.groq;
+  $("#aiKeyHint").innerHTML = hasKey ? "Ищет всплески эмоций по звуку, потом ИИ слушает речь, оценивает моменты и придумывает заголовки."
+    : `<span class="warnline">Нет ключа Groq: поиск будет только по громкости, без оценки ИИ и заголовков.</span> Ключ: Настройки → Субтитры.`;
   info = { layouts: st.layouts, title_styles: st.title_styles };
   const pills = [];
   pills.push(st.ffmpeg ? `<span class="pill ok">FFmpeg</span>` : `<span class="pill bad">FFmpeg не установлен</span>`);
@@ -227,7 +235,16 @@ function clipItem(i) {
   const c = topClips[i];
   return { kind: "url", url: c.url, title: clipTitles[i] ?? c.title, folder: channelName, ...styleFields() };
 }
+function aiItem(i) {
+  const m = aiData.moments[i];
+  return { kind: "url", url: aiData.url, start: m.start, end: m.end, title: aiTitles[i] ?? (m.title || ""),
+           folder: aiData.channel || "vods", ...styleFields() };
+}
 function itemsForAction() {
+  if (tab === "ai") {
+    if (!aiSel.size) throw new Error("Отметь моменты галочками");
+    return [...aiSel].map(aiItem);
+  }
   if (tab === "top") {
     if (!selected.size) throw new Error("Отметь клипы галочками");
     return [...selected].map(clipItem);
@@ -246,6 +263,9 @@ $("#makeBtn").onclick = async () => {
       $("#makeHint").textContent = "Можно сразу выбрать следующий момент из этого же видео.";
       $("#tStart").value = $("#tEnd").value = $("#title").value = "";
       $("#chatNick").value = $("#chatText").value = "";
+    } else if (tab === "ai") {
+      aiSel.clear();
+      renderMoments();
     } else {
       selected.clear();
       renderClips();
@@ -256,8 +276,10 @@ $("#makeBtn").onclick = async () => {
 $("#previewBtn").onclick = async () => {
   let item;
   try {
-    item = tab === "top" ? clipItem(selected.size ? [...selected][0] : 0) : newVideoItem();
     if (tab === "top" && !topClips.length) throw new Error("Сначала найди клипы");
+    if (tab === "ai" && !aiData) throw new Error("Сначала найди моменты");
+    item = tab === "top" ? clipItem(selected.size ? [...selected][0] : 0)
+      : tab === "ai" ? aiItem(aiSel.size ? [...aiSel][0] : 0) : newVideoItem();
   } catch (e) { return toast(e.message, true); }
   const b = $("#previewBtn");
   b.disabled = true;
@@ -322,6 +344,134 @@ $("#selAll").onchange = (e) => {
   if (e.target.checked) topClips.forEach((_, i) => selected.add(i));
   renderClips();
 };
+
+// ---------- ИИ-поиск ----------
+const twTime = (sec) => { sec = Math.floor(sec); return `${Math.floor(sec / 3600)}h${Math.floor(sec % 3600 / 60)}m${sec % 60}s`; };
+function openTwitch(url) {
+  if (desktop) api("/api/open-url", { json: { url } }).catch((e) => toast(e.message, true));
+  else window.open(url, "_blank");
+}
+$("#aiFind").onclick = aiFind;
+$("#aiInput").onkeydown = (e) => e.key === "Enter" && aiFind();
+async function aiFind() {
+  const v = $("#aiInput").value.trim() || camp($("#jCampaign").value).channel;
+  if (!v) return toast("Введи ник стримера или ссылку на запись", true);
+  if (/twitch\.tv\/(videos\/|[^/]+\/v\/)\d+/.test(v)) return startAnalysis(v);
+  $("#aiFind").disabled = true;
+  $("#aiFind").innerHTML = `<span class="spin"></span>Ищу`;
+  try {
+    const d = await api(`/api/vods?channel=${encodeURIComponent(v)}`);
+    $("#aiResult").classList.add("hidden");
+    $("#vodList").innerHTML = d.vods.length ? d.vods.map((x) => `
+      <div class="vod"><img src="${esc(x.thumbnail)}" loading="lazy" alt="">
+        <div class="info"><div class="t" title="${esc(x.title)}">${esc(x.title)}</div>
+          <div class="s">${x.timestamp ? new Date(x.timestamp * 1000).toLocaleDateString("ru") + " · " : ""}${fmtTime(x.duration)}</div></div>
+        <button class="btn primary" data-url="${esc(x.url)}">Найти моменты</button></div>`).join("")
+      : `<p class="muted">У ${esc(d.channel)} нет сохранённых записей стримов.</p>`;
+    $$("#vodList [data-url]").forEach((b) => (b.onclick = () => startAnalysis(b.dataset.url)));
+  } catch (e) { toast(e.message, true); }
+  $("#aiFind").disabled = false;
+  $("#aiFind").textContent = "Найти";
+}
+async function startAnalysis(url) {
+  try {
+    await api("/api/analyze", { json: { url, count: 12, streamer: camp($("#jCampaign").value).name } });
+  } catch (e) { return toast(e.message, true); }
+  $("#vodList").innerHTML = "";
+  $("#aiResult").classList.add("hidden");
+  pollAnalysis();
+}
+async function pollAnalysis() {
+  const a = await api("/api/analysis").catch(() => ({}));
+  const box = $("#aiProgress");
+  if (a.status === "running") {
+    box.classList.remove("hidden");
+    $("#aiStage").textContent = a.stage || "Работаю";
+    $("#aiPct").textContent = Math.round((a.progress || 0) * 100) + "%";
+    $("#aiBar").style.width = (a.progress || 0) * 100 + "%";
+    setTimeout(pollAnalysis, 1000);
+  } else {
+    box.classList.add("hidden");
+    if (a.status === "done" && a.id && (!aiData || aiData.id !== a.id || a.id !== box.dataset.last)) {
+      box.dataset.last = a.id;
+      loadAnalysis(a.id);
+      toast("Моменты найдены");
+    } else if (a.status === "error") toast(a.stage, true);
+  }
+}
+async function loadAnalysis(id) {
+  try { aiData = await api(`/api/analyses/${encodeURIComponent(id)}`); } catch (e) { return toast(e.message, true); }
+  aiSel.clear();
+  Object.keys(aiTitles).forEach((k) => delete aiTitles[k]);
+  $("#vodList").innerHTML = "";
+  $("#aiResult").classList.remove("hidden");
+  $("#aiTitle").textContent = aiData.title;
+  $("#aiMeta").innerHTML = `${esc(aiData.channel)} · ${fmtTime(aiData.duration)} · ` +
+    (aiData.ai ? "оценка ИИ по речи" : `<span class="warnline">только по громкости${aiData.ai_error ? " (ИИ: " + esc(aiData.ai_error.slice(0, 80)) + ")" : ""}</span>`);
+  renderMoments();
+  loadHistory();
+}
+$("#aiBack").onclick = () => { $("#aiResult").classList.add("hidden"); aiFind(); };
+function drawChart() {
+  const L = aiData.loudness || [];
+  if (!L.length) return ($("#aiChart").innerHTML = "");
+  const min = Math.min(...L), max = Math.max(...L), dur = aiData.duration || L.length * 5;
+  const pts = L.map((v, i) => `${(i / (L.length - 1)) * 1000},${115 - ((v - min) / (max - min || 1)) * 105}`).join(" ");
+  const rects = aiData.moments.map((m, i) => `<rect class="m ${aiSel.has(i) ? "sel" : ""}" data-i="${i}" x="${m.start / dur * 1000}" y="0"
+      width="${Math.max(4, (m.end - m.start) / dur * 1000)}" height="120"><title>${fmtTime(m.start)} ${esc(m.title || "")}</title></rect>`).join("");
+  $("#aiChart").innerHTML = rects + `<polyline points="${pts}" fill="none" stroke="#b28cff" stroke-width="1.2" vector-effect="non-scaling-stroke"/>`;
+  $$("#aiChart rect.m").forEach((r) => (r.onclick = () =>
+    document.querySelector(`.moment[data-i="${r.dataset.i}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" })));
+}
+function renderMoments() {
+  if (!aiData) return;
+  const cls = (s) => (s >= 7 ? "hi" : s >= 4 ? "mid" : "lo");
+  $("#aiMoments").innerHTML = aiData.moments.map((m, i) => `
+    <div class="moment ${aiSel.has(i) ? "sel" : ""}" data-i="${i}">
+      <div class="tick" data-tick="${i}">${aiSel.has(i) ? "✓" : ""}</div>
+      <div class="head"><span class="time">${fmtTime(m.start)}–${fmtTime(m.end)}</span>
+        <span class="muted">${Math.round(m.end - m.start)} сек</span>
+        <span class="score ${cls(m.score)}">${m.score}/10</span>
+        ${m.risk ? `<span class="risk" title="Может нарушать правила кампании">⚠ ${esc(m.risk)}</span>` : ""}</div>
+      <input class="mtitle" data-mt="${i}" value="${esc(aiTitles[i] ?? m.title)}" placeholder="Заголовок для ролика">
+      <div class="why">${esc(m.why || (m.text ? "«" + m.text.slice(0, 140) + "…»" : "Громкий всплеск: проверь, что там"))}</div>
+      <div class="acts" style="grid-column:2">
+        <button class="btn" data-watch="${i}">▶ Смотреть на Twitch</button>
+        <button class="btn" data-shift="${i}" data-d="-10" title="Начать на 10 секунд раньше">−10с в начале</button>
+        <button class="btn" data-shift="${i}" data-d="10" title="Закончить на 10 секунд позже">+10с в конце</button>
+      </div>
+    </div>`).join("");
+  $$("#aiMoments [data-tick]").forEach((t) => (t.onclick = () => {
+    const i = +t.dataset.tick;
+    aiSel.has(i) ? aiSel.delete(i) : aiSel.add(i);
+    renderMoments();
+  }));
+  $$("#aiMoments [data-mt]").forEach((inp) => (inp.oninput = () => (aiTitles[inp.dataset.mt] = inp.value)));
+  $$("#aiMoments [data-watch]").forEach((b) => (b.onclick = () => {
+    const m = aiData.moments[+b.dataset.watch];
+    openTwitch(`${aiData.url.split("?")[0]}?t=${twTime(m.start)}`);
+  }));
+  $$("#aiMoments [data-shift]").forEach((b) => (b.onclick = () => {
+    const m = aiData.moments[+b.dataset.shift], d = +b.dataset.d;
+    if (d < 0) m.start = Math.max(0, m.start + d); else m.end = Math.min(aiData.duration, m.end + d);
+    renderMoments();
+  }));
+  $("#aiSelAll").checked = aiData.moments.length && aiSel.size === aiData.moments.length;
+  drawChart();
+  updateMakeBtn();
+}
+$("#aiSelAll").onchange = (e) => {
+  aiSel.clear();
+  if (e.target.checked) aiData.moments.forEach((_, i) => aiSel.add(i));
+  renderMoments();
+};
+async function loadHistory() {
+  const d = await api("/api/analyses").catch(() => ({ analyses: [] }));
+  $("#aiHistoryBox").classList.toggle("hidden", !d.analyses.length);
+  $("#aiHistory").innerHTML = d.analyses.map((a) => `<div class="hist" data-id="${esc(a.id)}">
+    <span>${esc(a.title)}</span><span class="muted">${esc(a.channel)} · ${a.count} моментов${a.ai ? "" : " · без ИИ"}</span></div>`).join("");
+  $$("#aiHistory .hist").forEach((h) => (h.onclick = () => loadAnalysis(h.dataset.id)));
+}
 
 // ---------- настройки: кампании ----------
 function bindRange(id, fmt = (v) => v) {
@@ -583,6 +733,8 @@ bindRange("cTitleSize"); bindRange("cShare", (v) => Math.round(v * 100) + "%"); 
     loadMemes();
   } catch (e) { toast("Не удалось подключиться к программе: " + e.message, true); }
   openTab("new");
+  loadHistory();
+  pollAnalysis();
   refreshJobs();
   setInterval(refreshJobs, 1500);
 })();
