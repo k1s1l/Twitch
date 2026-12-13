@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Clipper</title>
-<link rel="stylesheet" href="style.css?v=1.5">
+<link rel="stylesheet" href="style.css?v=1.6">
 </head>
 <body>
 <header>
-  <div class="logo">Clipper <span>Twitch → TikTok · v1.5</span></div>
+  <div class="logo">Clipper <span>Twitch → TikTok · v1.6</span></div>
   <div class="pills" id="pills"></div>
 </header>
 
@@ -197,15 +197,15 @@
       </div>
 
       <h3>Залипалка</h3>
-      <p class="hint">Игра снизу видео: шарики выбираются из вращающихся колец. Включается видом
-        «Стрим + залипалка», «Вебка + залипалка» или «Вебка + игра + залипалка».
-        В каждом ролике игра своя (цвета и кольца меняются), настройки ниже задают общий характер.</p>
+      <p class="hint">Игра снизу видео, без надписей. Включается видом «Стрим + залипалка», «Вебка + залипалка»
+        или «Вебка + игра + залипалка». В каждый ролик берётся случайная игра из отмеченных, со своими цветами.</p>
+      <div class="game-types" id="gTypes"></div>
       <div class="game-row">
         <div class="game-prev"><video id="gPrev" autoplay loop muted playsinline></video>
           <span class="muted small" id="gPrevHint">нажми «Показать»</span></div>
         <div class="game-form">
           <div class="grid2">
-            <label>Колец <output id="gRingsO"></output><input type="range" id="gRings" min="3" max="16" step="1"></label>
+            <label>Колец (для колец) <output id="gRingsO"></output><input type="range" id="gRings" min="3" max="16" step="1"></label>
             <label>Ширина щели <output id="gGapO"></output><input type="range" id="gGap" min="20" max="80" step="1"></label>
             <label>Скорость колец <output id="gSpinO"></output><input type="range" id="gSpin" min="0.3" max="2.5" step="0.05"></label>
             <label>Гравитация <output id="gGravO"></output><input type="range" id="gGrav" min="0.3" max="2" step="0.05"></label>
@@ -216,7 +216,6 @@
             <label>Цвета
               <select id="gTheme"><option value="random">каждый раз разные</option><option value="neon">неон</option>
                 <option value="rainbow">радуга</option><option value="mono">один цвет</option></select></label>
-            <label>Подпись под игрой<input type="text" id="gCaption" placeholder="например: Сколько выберется?"></label>
           </div>
           <div class="row">
             <button class="btn" id="gRandom">🎲 Рандом</button>
@@ -291,6 +290,6 @@
 
 <input type="file" id="memeFile" accept="image/*,video/*" hidden>
 <div class="toast" id="toast"></div>
-<script src="app.js?v=1.5"></script>
+<script src="app.js?v=1.6"></script>
 </body>
 </html>

@@ -44,7 +44,7 @@ JOBS_FILE = pipeline.OUTPUT / "jobs.json"
 ANALYSES = pipeline.OUTPUT / "analyses"
 PORT = int(os.environ.get("CLIPPER_PORT", "8765"))
 DESKTOP = False
-VERSION = "1.5"
+VERSION = "1.6"
 
 pipeline.ensure_user_files()
 for d in (pipeline.OUTPUT, UPLOADS, pipeline.MEMES, ANALYSES):
@@ -163,6 +163,7 @@ def status():
         "version": VERSION,
         "layouts": render.LAYOUTS,
         "title_styles": {k: v["label"] for k, v in overlays.STYLES.items()},
+        "games": game.GAMES,
         "config": pipeline.load_config(),
     }
 

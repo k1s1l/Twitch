@@ -87,6 +87,7 @@ async function loadStatus() {
   $("#aiKeyHint").innerHTML = hasKey ? "Ищет всплески эмоций по звуку, потом ИИ слушает речь, оценивает моменты и придумывает заголовки."
     : `<span class="warnline">Нет ключа Groq: поиск будет только по громкости, без оценки ИИ и заголовков.</span> Ключ: Настройки → Субтитры.`;
   info = { layouts: st.layouts, title_styles: st.title_styles };
+  gameTypes = st.games || {};
   const pills = [];
   pills.push(st.ffmpeg ? `<span class="pill ok">FFmpeg</span>` : `<span class="pill bad">FFmpeg не установлен</span>`);
   pills.push(st.groq ? `<span class="pill ok">Субтитры</span>` : `<span class="pill warn click" data-go="settings">Субтитры: нужен ключ</span>`);
@@ -648,17 +649,20 @@ const GAME_FIELDS = [["gRings", "rings", 8], ["gGap", "gap", 40], ["gSpin", "spi
 function fillGame(g) {
   GAME_FIELDS.forEach(([id, key, def]) => { $("#" + id).value = g[key] ?? def; $("#" + id).dispatchEvent(new Event("input")); });
   $("#gTheme").value = g.theme || "random";
-  $("#gCaption").value = g.caption || "";
+  const on = g.types?.length ? g.types : Object.keys(gameTypes);
+  $("#gTypes").innerHTML = Object.entries(gameTypes).map(([k, v]) =>
+    `<label class="check"><input type="checkbox" value="${k}" ${on.includes(k) ? "checked" : ""}> ${esc(v)}</label>`).join("");
 }
 function readGame() {
   const g = {};
   GAME_FIELDS.forEach(([id, key]) => (g[key] = +$("#" + id).value));
   g.theme = $("#gTheme").value;
-  g.caption = $("#gCaption").value.trim();
+  g.types = [...document.querySelectorAll("#gTypes input:checked")].map((x) => x.value);
+  if (!g.types.length) g.types = Object.keys(gameTypes);
   return g;
 }
 GAME_FIELDS.forEach(([id]) => ($("#" + id).oninput = () => ($("#" + id + "O").textContent = $("#" + id).value)));
-let gameSeed = 1;
+let gameSeed = 1, gameTypes = {};
 async function showGame() {
   const btn = $("#gShow");
   btn.disabled = true;
