@@ -19,6 +19,7 @@ let hasKey = false;
 let aiData = null;          // результат анализа
 const aiSel = new Set();    // индексы выбранных моментов
 const aiTitles = {};
+const aiChats = {};           // правки сообщения из чата по моментам
 const MEME_LAYOUTS = ["three", "cam_meme", "meme"];
 
 // ---------- утилиты ----------
@@ -91,6 +92,12 @@ async function loadStatus() {
   const pills = [];
   pills.push(st.ffmpeg ? `<span class="pill ok">FFmpeg</span>` : `<span class="pill bad">FFmpeg не установлен</span>`);
   pills.push(st.groq ? `<span class="pill ok">Субтитры</span>` : `<span class="pill warn click" data-go="settings">Субтитры: нужен ключ</span>`);
+  const ch = st.chat || {};
+  if (ch.channels?.length)
+    pills.push(`<span class="pill ${ch.connected ? "ok" : "warn"} click" data-go="settings" title="Запись чата">Чат: ${ch.connected ? "пишу " + esc(ch.channels.join(", ")) : "нет связи"}</span>`);
+  $("#aiChatHint").innerHTML = ch.channels?.length
+    ? `Чат ${esc(ch.channels.join(", "))} записывается, пока программа открыта${ch.count ? ` (сегодня ${ch.count} сообщ.)` : ""}.`
+    : "Запись чата выключена (Настройки → Запись чата).";
   $("#pills").innerHTML = pills.join("");
   $$("#pills [data-go]").forEach((p) => (p.onclick = () => openTab(p.dataset.go)));
   return st;
@@ -238,8 +245,14 @@ function clipItem(i) {
 }
 function aiItem(i) {
   const m = aiData.moments[i];
-  return { kind: "url", url: aiData.url, start: m.start, end: m.end, title: aiTitles[i] ?? (m.title || ""),
-           folder: aiData.channel || "vods", ...styleFields() };
+  const item = { start: m.start, end: m.end, ...styleFields(), title: aiTitles[i] ?? (m.title || ""),
+                 folder: aiData.channel || "vods" };
+  if (aiData.upload_id) Object.assign(item, { kind: "file", upload_id: aiData.upload_id, name: aiData.title });
+  else Object.assign(item, { kind: "url", url: aiData.url });
+  const c = aiChats[i] || {};
+  const nick = c.nick ?? m.chat_nick ?? "", text = c.text ?? m.chat_text ?? "";
+  if (text) Object.assign(item, { chat_nick: nick, chat_text: text });  // сообщение момента важнее общего
+  return item;
 }
 function itemsForAction() {
   if (tab === "ai") {
@@ -383,9 +396,42 @@ function updateAutoHint() {
   $("#aiAutoHint").textContent = `Программа найдёт до ${n} моментов и сама поставит их в очередь с оформлением ниже ` +
     `(кампания, вид, заголовки от ИИ). Видео будут появляться справа одно за другим, можно заниматься своими делами.`;
 }
-async function startAnalysis(url) {
+$("#aiMode").onchange = () => {
+  $("#aiModeHint").classList.toggle("hidden", $("#aiMode").value !== "chat");
+  if ($("#aiMode").value === "chat" && !hasKey) toast("Для этого режима нужен ключ Groq: Настройки → Субтитры", true);
+};
+$("#aiFile").onclick = async () => {
+  if (desktop) {  // в окне программы: файл читается с места, без копирования
+    try {
+      const r = await api("/api/pick-file", { json: {} });
+      if (!r.cancelled) startAnalysis({ upload_id: r.upload_id });
+    } catch (e) { toast(e.message, true); }
+  } else $("#aiFileInput").click();
+};
+$("#aiFileInput").onchange = () => {
+  const f = $("#aiFileInput").files[0];
+  if (!f) return;
+  const bar = $("#aiUpBar"), fd = new FormData(), xhr = new XMLHttpRequest();
+  fd.append("file", f);
+  bar.classList.remove("hidden");
+  xhr.open("POST", "/api/upload");
+  xhr.upload.onprogress = (e) => { if (e.lengthComputable) bar.firstElementChild.style.width = (e.loaded / e.total * 100) + "%"; };
+  xhr.onload = () => {
+    bar.classList.add("hidden");
+    let d = {};
+    try { d = JSON.parse(xhr.responseText); } catch {}
+    if (xhr.status !== 200) return toast(d.detail || "Не удалось загрузить файл", true);
+    startAnalysis({ upload_id: d.upload_id, name: d.name });
+  };
+  xhr.onerror = () => { bar.classList.add("hidden"); toast("Не удалось загрузить файл", true); };
+  xhr.send(fd);
+  $("#aiFileInput").value = "";
+};
+async function startAnalysis(src) {
+  if (typeof src === "string") src = { url: src };
   const count = Math.max(4, Math.min(90, +$("#aiCount").value || 12));
-  const body = { url, count, streamer: camp($("#jCampaign").value).name };
+  const cmp = camp($("#jCampaign").value);
+  const body = { ...src, count, streamer: cmp.name, channel: cmp.channel || "", mode: $("#aiMode").value };
   if ($("#aiAuto").checked) body.auto = { ...styleFields(), min_score: +$("#aiMin").value };
   try {
     await api("/api/analyze", { json: body });
@@ -417,14 +463,30 @@ async function loadAnalysis(id) {
   try { aiData = await api(`/api/analyses/${encodeURIComponent(id)}`); } catch (e) { return toast(e.message, true); }
   aiSel.clear();
   Object.keys(aiTitles).forEach((k) => delete aiTitles[k]);
+  Object.keys(aiChats).forEach((k) => delete aiChats[k]);
   $("#vodList").innerHTML = "";
   $("#aiResult").classList.remove("hidden");
   $("#aiTitle").textContent = aiData.title;
-  $("#aiMeta").innerHTML = `${esc(aiData.channel)} · ${fmtTime(aiData.duration)} · ` +
-    (aiData.ai ? "оценка ИИ по речи" : `<span class="warnline">только по громкости${aiData.ai_error ? " (ИИ: " + esc(aiData.ai_error.slice(0, 80)) + ")" : ""}</span>`);
+  $("#aiMeta").innerHTML = `${esc(aiData.channel || "файл")} · ${fmtTime(aiData.duration)} · ` +
+    (aiData.mode === "chat" ? `где читает чат: ${aiData.moments.length}` : aiData.ai ? "оценка ИИ по речи"
+      : `<span class="warnline">только по громкости</span>`) +
+    (aiData.ai_error ? ` <span class="warnline">(ИИ: ${esc(aiData.ai_error.slice(0, 80))})</span>` : "") +
+    (aiData.chat_count ? ` · записанный чат: ${aiData.chat_count} сообщ.` : "") +
+    (!aiData.moments.length ? `<br><span class="warnline">Ничего не нашлось.</span>` : "");
   renderMoments();
   loadHistory();
 }
+function watchFile(m) {
+  const v = $("#vidPlayer");
+  const src = `/api/video/${encodeURIComponent(aiData.upload_id)}`;
+  if (!v.src.endsWith(src)) v.src = src;
+  $("#vidInfo").textContent = `${fmtTime(m.start)}–${fmtTime(m.end)} · ${m.title || ""}`;
+  $("#vidModal").classList.remove("hidden");
+  const go = () => { v.currentTime = m.start; v.play().catch(() => {}); };
+  v.readyState >= 1 ? go() : (v.onloadedmetadata = go);
+  v.ontimeupdate = () => { if (v.currentTime > m.end + 1) v.pause(); };
+}
+$("#vidClose").onclick = () => { $("#vidPlayer").pause(); $("#vidModal").classList.add("hidden"); };
 $("#aiBack").onclick = () => { $("#aiResult").classList.add("hidden"); aiFind(); };
 function drawChart() {
   const L = aiData.loudness || [];
@@ -449,8 +511,17 @@ function renderMoments() {
         ${m.risk ? `<span class="risk" title="Может нарушать правила кампании">⚠ ${esc(m.risk)}</span>` : ""}</div>
       <input class="mtitle" data-mt="${i}" value="${esc(aiTitles[i] ?? m.title)}" placeholder="Заголовок для ролика">
       <div class="why">${esc(m.why || (m.text ? "«" + m.text.slice(0, 140) + "…»" : "Громкий всплеск: проверь, что там"))}</div>
+      ${(aiChats[i]?.text ?? m.chat_text) ? `<div class="mchat">
+        <span class="muted small">💬 сообщение на видео ${m.chat_exact ? "(точное, из записанного чата)" : "(по речи стримера, проверь)"}</span>
+        <div class="row"><input class="mnick" data-cn="${i}" value="${esc(aiChats[i]?.nick ?? m.chat_nick ?? "")}" placeholder="ник">
+          <input class="mtext" data-ct="${i}" value="${esc(aiChats[i]?.text ?? m.chat_text ?? "")}" placeholder="сообщение (пусто — без плашки)"></div>
+      </div>` : ""}
+      ${!(aiChats[i]?.text ?? m.chat_text) && m.chat_near?.length ? `<div class="mchat">
+        <select data-pick="${i}"><option value="">💬 добавить сообщение из записанного чата…</option>
+          ${m.chat_near.map((c, k) => `<option value="${k}">${esc(c.nick)}: ${esc(c.text.slice(0, 80))}</option>`).join("")}</select>
+      </div>` : ""}
       <div class="acts" style="grid-column:2">
-        <button class="btn" data-watch="${i}">▶ Смотреть на Twitch</button>
+        <button class="btn" data-watch="${i}">▶ Смотреть${aiData.upload_id ? "" : " на Twitch"}</button>
         <button class="btn" data-shift="${i}" data-d="-10" title="Начать на 10 секунд раньше">−10с в начале</button>
         <button class="btn" data-shift="${i}" data-d="10" title="Закончить на 10 секунд позже">+10с в конце</button>
       </div>
@@ -461,8 +532,17 @@ function renderMoments() {
     renderMoments();
   }));
   $$("#aiMoments [data-mt]").forEach((inp) => (inp.oninput = () => (aiTitles[inp.dataset.mt] = inp.value)));
+  $$("#aiMoments [data-cn]").forEach((inp) => (inp.oninput = () =>
+    ((aiChats[inp.dataset.cn] ||= {}).nick = inp.value)));
+  $$("#aiMoments [data-ct]").forEach((inp) => (inp.oninput = () =>
+    ((aiChats[inp.dataset.ct] ||= {}).text = inp.value)));
+  $$("#aiMoments [data-pick]").forEach((sel) => (sel.onchange = () => {
+    const m = aiData.moments[+sel.dataset.pick], c = m.chat_near[+sel.value];
+    if (c) { aiChats[sel.dataset.pick] = { nick: c.nick, text: c.text }; m.chat_exact = true; renderMoments(); }
+  }));
   $$("#aiMoments [data-watch]").forEach((b) => (b.onclick = () => {
     const m = aiData.moments[+b.dataset.watch];
+    if (aiData.upload_id) return watchFile(m);
     openTwitch(`${aiData.url.split("?")[0]}?t=${twTime(m.start)}`);
   }));
   $$("#aiMoments [data-shift]").forEach((b) => (b.onclick = () => {
@@ -619,6 +699,10 @@ function fillSettings() {
   $("#sPos").value = s.position_y;
   $("#sUpper").checked = s.uppercase;
   fillGame(cfg.game || {});
+  const cr = cfg.chat_record || {};
+  $("#crEnabled").checked = cr.enabled !== false;
+  $("#crChannels").value = (cr.channels || []).join(", ");
+  loadChatStatus();
   $("#encoder").value = cfg.encoder;
   $("#maxDur").value = cfg.max_duration;
   $("#minViews").value = cfg.min_views;
@@ -638,11 +722,22 @@ function readSettings() {
     highlight: $("#sHl").value.slice(1).toUpperCase(), position_y: +$("#sPos").value, uppercase: $("#sUpper").checked,
   });
   cfg.game = readGame();
+  cfg.chat_record = { enabled: $("#crEnabled").checked,
+    channels: $("#crChannels").value.split(/[,\s]+/).map((x) => x.trim().replace(/^[@#]/, "").toLowerCase()).filter(Boolean) };
   cfg.encoder = $("#encoder").value;
   cfg.max_duration = +$("#maxDur").value || 90;
   cfg.min_views = +$("#minViews").value || 0;
   cfg.campaign = $("#jCampaign").value;
 }
+async function loadChatStatus() {
+  const s = await api("/api/chat/status").catch(() => null);
+  if (!s) return;
+  const days = (s.days || []).slice(-5).map((d) => `${d.channel} ${d.day}: ${(d.size / 1024).toFixed(0)} КБ`).join(" · ");
+  $("#crStatus").innerHTML = !s.channels.length ? "Выключено." :
+    (s.connected ? `✅ Подключено к чату: ${esc(s.channels.join(", "))}. Записано за этот запуск: ${s.count}.`
+      : `⚠ Нет связи с чатом${s.error ? ": " + esc(s.error) : ""}. Пробую снова…`) + (days ? `<br>Сохранено: ${esc(days)}` : "");
+}
+
 // ---------- залипалка ----------
 const GAME_FIELDS = [["gRings", "rings", 8], ["gGap", "gap", 40], ["gSpin", "spin", 1], ["gGrav", "gravity", 1],
   ["gBall", "ball_size", 1], ["gMax", "max_balls", 12]];

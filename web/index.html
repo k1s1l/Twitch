@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Clipper</title>
-<link rel="stylesheet" href="style.css?v=1.6">
+<link rel="stylesheet" href="style.css?v=1.7">
 </head>
 <body>
 <header>
-  <div class="logo">Clipper <span>Twitch → TikTok · v1.6</span></div>
+  <div class="logo">Clipper <span>Twitch → TikTok · v1.7</span></div>
   <div class="pills" id="pills"></div>
 </header>
 
@@ -63,8 +63,14 @@
       <div class="row">
         <input type="text" id="aiInput" placeholder="Ник стримера (zloyn) или ссылка на запись стрима">
         <button class="btn primary" id="aiFind">Найти</button>
+        <button class="btn" id="aiFile" title="Скачанный стрим с компьютера">📁 Файл стрима</button>
       </div>
+      <input type="file" id="aiFileInput" accept="video/*,.mkv,.ts,.flv" hidden>
+      <div class="bar hidden" id="aiUpBar"><div></div></div>
       <div class="batch">
+        <label>Что искать
+          <select id="aiMode"><option value="loud">Яркие моменты (крик, смех)</option>
+            <option value="chat">Где Злой читает чат / донаты</option></select></label>
         <label>Сколько моментов искать<input type="number" id="aiCount" min="4" max="90" value="12"></label>
         <label class="check"><input type="checkbox" id="aiAuto"> Пакет: сразу сделать все видео</label>
         <label id="aiMinBox" class="hidden">Только с оценкой от
@@ -72,6 +78,10 @@
             <option value="5" selected>5+</option><option value="6">6+</option><option value="7">7+</option></select></label>
       </div>
       <p class="hint hidden" id="aiAutoHint"></p>
+      <p class="hint hidden" id="aiModeHint">Программа распознаёт речь всего стрима и ищет, где стример зачитывает
+        сообщения. Текст сообщения ИИ восстановит по его речи; если чат этого стрима был записан программой,
+        подставится точное сообщение с ником. Долго: час стрима ≈ 5–15 минут (лимиты бесплатного Groq).</p>
+      <p class="hint" id="aiChatHint"></p>
       <p class="hint" id="aiKeyHint"></p>
       <div class="vods" id="vodList"></div>
 
@@ -87,7 +97,7 @@
         <svg id="aiChart" class="chart" viewBox="0 0 1000 120" preserveAspectRatio="none"></svg>
         <div class="row between top-actions">
           <label class="check"><input type="checkbox" id="aiSelAll"> выбрать все</label>
-          <span class="muted small">Сначала посмотри момент на Twitch, потом отмечай</span>
+          <span class="muted small">Сначала посмотри момент, потом отмечай</span>
         </div>
         <div id="aiMoments" class="moments"></div>
       </div>
@@ -196,6 +206,16 @@
         <label>Сдвиг игры по горизонтали <output id="cGameXO"></output><input type="range" id="cGameX" min="0" max="1" step="0.01"></label>
       </div>
 
+      <h3>Запись чата</h3>
+      <p class="hint">Пока программа открыта, она читает чат указанных каналов как обычный зритель (без входа
+        в аккаунт) и сохраняет сообщения. Тогда в роликах будет точное сообщение с ником, а ИИ-поиск учитывает,
+        где чат взорвался. Работает для стримов, которые шли, пока программа была открыта.</p>
+      <div class="grid2">
+        <label class="check"><input type="checkbox" id="crEnabled"> Записывать чат</label>
+        <label>Каналы через запятую (пусто — каналы кампаний)<input type="text" id="crChannels" placeholder="zloyn"></label>
+      </div>
+      <p class="hint" id="crStatus"></p>
+
       <h3>Залипалка</h3>
       <p class="hint">Игра снизу видео, без надписей. Включается видом «Стрим + залипалка», «Вебка + залипалка»
         или «Вебка + игра + залипалка». В каждый ролик берётся случайная игра из отмеченных, со своими цветами.</p>
@@ -288,8 +308,16 @@
   </div>
 </div>
 
+<div class="modal hidden" id="vidModal">
+  <div class="modal-box wide">
+    <video id="vidPlayer" controls playsinline></video>
+    <div class="row between"><span class="muted small" id="vidInfo"></span>
+      <button class="btn" id="vidClose">Закрыть</button></div>
+  </div>
+</div>
+
 <input type="file" id="memeFile" accept="image/*,video/*" hidden>
 <div class="toast" id="toast"></div>
-<script src="app.js?v=1.6"></script>
+<script src="app.js?v=1.7"></script>
 </body>
 </html>

@@ -49,6 +49,7 @@ jobs:
           --add-binary "ffbin/ffmpeg.exe;bin"
           --add-binary "ffbin/ffprobe.exe;bin"
           --collect-submodules uvicorn
+          --hidden-import websocket
           --collect-all webview
           app.py
 

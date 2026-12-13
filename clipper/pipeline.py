@@ -130,7 +130,8 @@ def make_overlay(job: dict, cfg: dict, dest: Path) -> Path | None:
     camp = campaign(cfg, job.get("campaign"))
     show_title = job.get("title_on_video")
     show_title = camp.get("title_on_video", False) if show_title is None else show_title
-    title_text = job.get("video_title") or job.get("title", "")
+    title_text = job.get("video_title") or ("" if job.get("no_title") else job.get("title", ""))
+    show_title = show_title and bool(title_text.strip())  # без заголовка — не выводим «clip»
     title_img = overlays.render_title(
         title_text, job.get("title_style") or camp.get("title_style", "yellow"),
         max_size=int(camp.get("title_size", 74))) if show_title else None
@@ -177,7 +178,8 @@ def description(job: dict, cfg: dict) -> str:
         if len(t) > 1 and t.lower() not in [x.lower() for x in tags]:
             tags.append(t)
     text = camp.get("description") or "{title} {hashtags}"
-    text = text.replace("{title}", job.get("title", "")).replace("{hashtags}", " ".join(tags))
+    title = "" if job.get("no_title") else job.get("title", "")
+    text = text.replace("{title}", title).replace("{hashtags}", " ".join(tags))
     text = text.replace("{channel}", camp.get("channel", ""))
     return re.sub(r"[ \t]+\n", "\n", text).strip()
 

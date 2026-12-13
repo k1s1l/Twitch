@@ -35,23 +35,49 @@ from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from clipper import game, moments, overlays, pipeline, render, twitch
+from clipper import chatlog, game, moments, overlays, pipeline, render, twitch
 
 ROOT = pipeline.ROOT
 WEB = pipeline.BUNDLE / "web"
 UPLOADS = pipeline.WORK / "uploads"
 JOBS_FILE = pipeline.OUTPUT / "jobs.json"
 ANALYSES = pipeline.OUTPUT / "analyses"
+CHAT_DIR = pipeline.OUTPUT / "chat"
+LOCAL_FILES = pipeline.WORK / "local_files.json"  # файлы, выбранные в окне программы (без копирования)
 PORT = int(os.environ.get("CLIPPER_PORT", "8765"))
 DESKTOP = False
-VERSION = "1.6"
+VERSION = "1.7"
 
 pipeline.ensure_user_files()
-for d in (pipeline.OUTPUT, UPLOADS, pipeline.MEMES, ANALYSES):
+for d in (pipeline.OUTPUT, UPLOADS, pipeline.MEMES, ANALYSES, CHAT_DIR):
     d.mkdir(parents=True, exist_ok=True)
 pipeline.load_env()
 
 app = FastAPI(title="Clipper")
+recorder = chatlog.Recorder(CHAT_DIR)
+WINDOW = None  # окно pywebview, когда программа открыта как приложение
+
+
+def local_files() -> dict:
+    try:
+        return json.loads(LOCAL_FILES.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def upload_path(uid: str) -> Path:
+    """Загруженный файл или файл, выбранный на компьютере (большие стримы не копируем)."""
+    uid = Path(uid or "").name
+    loc = local_files().get(uid)
+    return Path(loc) if loc else UPLOADS / uid
+
+
+def chat_channels(cfg: dict) -> list[str]:
+    rec = cfg.get("chat_record") or {}
+    if not rec.get("enabled", True):
+        return []
+    chans = rec.get("channels") or [c.get("channel", "") for c in cfg.get("campaigns", {}).values()]
+    return [c for c in chans if c]
 
 
 @app.middleware("http")
@@ -112,7 +138,8 @@ def make_job(item: dict) -> dict:
     job = {
         "id": uuid.uuid4().hex[:8],
         "kind": item["kind"],
-        "title": (item.get("title") or "").strip() or "clip",
+        "title": (item.get("title") or "").strip() or "clip",  # для имени файла
+        "no_title": not (item.get("title") or "").strip(),
         "start": pipeline.parse_time(item.get("start")),
         "end": pipeline.parse_time(item.get("end")),
         "campaign": item.get("campaign"),
@@ -135,7 +162,7 @@ def make_job(item: dict) -> dict:
     if job["kind"] == "url":
         job["url"] = item["url"]
     else:
-        path = UPLOADS / Path(item.get("upload_id") or "").name
+        path = upload_path(item.get("upload_id") or "")
         if not item.get("upload_id") or not path.exists():
             raise HTTPException(400, "Загруженный файл не найден, загрузи его снова")
         job["path"] = str(path)
@@ -164,6 +191,7 @@ def status():
         "layouts": render.LAYOUTS,
         "title_styles": {k: v["label"] for k, v in overlays.STYLES.items()},
         "games": game.GAMES,
+        "chat": recorder.status(),
         "config": pipeline.load_config(),
     }
 
@@ -171,7 +199,49 @@ def status():
 @app.post("/api/config")
 def set_config(cfg: dict):
     pipeline.save_config(cfg)
+    recorder.set_channels(chat_channels(cfg))
     return {"ok": True}
+
+
+@app.get("/api/chat/status")
+def chat_status():
+    st = recorder.status()
+    days = []
+    for ch in st["channels"]:
+        d = CHAT_DIR / ch
+        for f in sorted(d.glob("*.jsonl"))[-7:] if d.exists() else []:
+            days.append({"channel": ch, "day": f.stem, "size": f.stat().st_size})
+    st["days"] = days
+    return st
+
+
+@app.post("/api/pick-file")
+def pick_file():
+    """Окно выбора файла (только в приложении): большой стрим не копируется, читается с места."""
+    if not WINDOW:
+        raise HTTPException(400, "Выбор файла работает в окне программы. В браузере перетащи файл.")
+    import webview
+    res = WINDOW.create_file_dialog(webview.OPEN_DIALOG, allow_multiple=False,
+                                    file_types=("Видео (*.mp4;*.mkv;*.ts;*.mov;*.flv;*.webm)", "Все файлы (*.*)"))
+    if not res:
+        return {"cancelled": True}
+    path = Path(res[0] if isinstance(res, (list, tuple)) else res)
+    info = moments.file_info(path)
+    uid = "L" + info["id"]
+    files = local_files()
+    files[uid] = str(path)
+    LOCAL_FILES.parent.mkdir(parents=True, exist_ok=True)
+    LOCAL_FILES.write_text(json.dumps(files, ensure_ascii=False), encoding="utf-8")
+    return {"upload_id": uid, "name": path.name, "duration": info["duration"]}
+
+
+@app.get("/api/video/{uid}")
+def video(uid: str):
+    """Отдаёт загруженный или выбранный файл для просмотра в плеере (с перемоткой)."""
+    p = upload_path(uid)
+    if not p.exists():
+        raise HTTPException(404)
+    return FileResponse(p)
 
 
 @app.post("/api/key")
@@ -238,7 +308,7 @@ def upload(file: UploadFile = File(...)):
 
 @app.get("/api/frame")
 def frame(upload_id: str, at: float = 1.0):
-    p = UPLOADS / Path(upload_id).name
+    p = upload_path(upload_id)
     if not p.exists():
         raise HTTPException(404)
     try:
@@ -309,14 +379,19 @@ def vods(channel: str):
         raise HTTPException(400, f"Не удалось получить записи: {e}")
 
 
-def _run_analysis(url: str, count: int, streamer: str, auto: dict | None = None):
+def _run_analysis(url: str, count: int, streamer: str, auto: dict | None = None, path: str | None = None,
+                  channel: str = "", mode: str = "loud", upload_id: str = "", name: str = ""):
     def stage(text, frac):
         analysis.update({"stage": text, "progress": round(frac, 3)})
 
     try:
         res = moments.analyze(url, api_key=os.environ.get("GROQ_API_KEY", ""), count=count, streamer=streamer,
-                              workdir=pipeline.WORK / "analyze", on_stage=stage)
+                              workdir=pipeline.WORK / "analyze", on_stage=stage, path=path, channel=channel,
+                              mode=mode, chat_dir=CHAT_DIR)
         res["streamer"] = streamer
+        res["upload_id"] = upload_id
+        if path and name:
+            res["title"] = Path(name).stem  # имя файла, как его выбрали, а не внутренний номер
         (ANALYSES / f"{res['id']}.json").write_text(json.dumps(res, ensure_ascii=False), encoding="utf-8")
         queued = _queue_batch(res, auto) if auto is not None else 0
         analysis.update({"status": "done", "id": res["id"], "progress": 1, "queued": queued,
@@ -335,8 +410,14 @@ def _queue_batch(res: dict, style: dict) -> int:
     n = 0
     for m in picked:
         item = {k: v for k, v in style.items() if k != "min_score"}
-        item.update({"kind": "url", "url": res["url"], "start": m["start"], "end": m["end"],
-                     "title": m.get("title") or "", "folder": res.get("channel") or "batch"})
+        item.update({"start": m["start"], "end": m["end"], "title": m.get("title") or "",
+                     "folder": res.get("channel") or "batch"})
+        if res.get("upload_id"):
+            item.update({"kind": "file", "upload_id": res["upload_id"]})
+        else:
+            item.update({"kind": "url", "url": res["url"]})
+        if m.get("chat_text"):  # сообщение, которое читал стример, — на плашку чата
+            item.update({"chat_nick": m.get("chat_nick") or "", "chat_text": m["chat_text"]})
         try:
             add_job(item)
             n += 1
@@ -348,16 +429,29 @@ def _queue_batch(res: dict, style: dict) -> int:
 @app.post("/api/analyze")
 def start_analysis(body: dict):
     url = (body.get("url") or "").strip()
-    if not re.search(r"twitch\.tv/(videos/|[^/]+/v/)\d+", url):
+    upload_id = (body.get("upload_id") or "").strip()
+    path = None
+    if upload_id:
+        p = upload_path(upload_id)
+        if not p.exists():
+            raise HTTPException(400, "Файл стрима не найден, выбери его снова")
+        path, url = str(p), ""
+    elif not re.search(r"twitch\.tv/(videos/|[^/]+/v/)\d+", url):
         raise HTTPException(400, "Нужна ссылка на запись стрима: https://www.twitch.tv/videos/...")
+    mode = "chat" if body.get("mode") == "chat" else "loud"
+    if mode == "chat" and not os.environ.get("GROQ_API_KEY"):
+        raise HTTPException(400, "Для режима «Читает чат» нужен ключ Groq: Настройки → Субтитры")
     with analysis_lock:
         if analysis.get("status") == "running":
             raise HTTPException(409, "Уже идёт анализ другого стрима, дождись окончания")
         analysis.clear()
-        analysis.update({"status": "running", "url": url, "stage": "Запускаю", "progress": 0, "started": time.time()})
+        analysis.update({"status": "running", "url": url or upload_id, "stage": "Запускаю", "progress": 0,
+                         "started": time.time()})
     count = max(4, min(90, int(body.get("count") or 12)))
     auto = body.get("auto") if isinstance(body.get("auto"), dict) else None
-    threading.Thread(target=_run_analysis, args=(url, count, body.get("streamer") or "", auto), daemon=True).start()
+    threading.Thread(target=_run_analysis, daemon=True,
+                     args=(url, count, body.get("streamer") or "", auto, path, body.get("channel") or "", mode,
+                           upload_id, body.get("name") or "")).start()
     return analysis
 
 
@@ -551,6 +645,7 @@ def selftest() -> int:
             from webview.platforms import winforms  # noqa
         return "ok"
     check("webview", window)
+    check("websocket", lambda: __import__("websocket").__version__)
 
     (ROOT / "selftest.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
     print("\n".join(lines))
@@ -558,11 +653,15 @@ def selftest() -> int:
 
 
 def main():
-    global DESKTOP
+    global DESKTOP, WINDOW
     if "--selftest" in sys.argv:
         sys.exit(selftest())
     load_jobs()
     threading.Thread(target=worker, daemon=True).start()
+    try:
+        recorder.set_channels(chat_channels(pipeline.load_config()))
+    except Exception as e:
+        print("Запись чата не запустилась:", e)
     port = free_port(PORT)
     url = f"http://127.0.0.1:{port}/?v={VERSION}"
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
@@ -578,8 +677,8 @@ def main():
                 if server.started:
                     break
                 time.sleep(0.05)
-            webview.create_window("Clipper", url, width=1400, height=900, min_size=(900, 600),
-                                  background_color="#0e0e12")
+            WINDOW = webview.create_window("Clipper", url, width=1400, height=900, min_size=(900, 600),
+                                           background_color="#0e0e12")
             webview.start(private_mode=False)
             return  # окно закрыли — программа завершается
         except Exception as e:
