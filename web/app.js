@@ -373,9 +373,21 @@ async function aiFind() {
   $("#aiFind").disabled = false;
   $("#aiFind").textContent = "Найти";
 }
+$("#aiAuto").onchange = updateAutoHint;
+$("#aiCount").oninput = updateAutoHint;
+function updateAutoHint() {
+  const on = $("#aiAuto").checked, n = +$("#aiCount").value || 12;
+  $("#aiMinBox").classList.toggle("hidden", !on);
+  $("#aiAutoHint").classList.toggle("hidden", !on);
+  $("#aiAutoHint").textContent = `Программа найдёт до ${n} моментов и сама поставит их в очередь с оформлением ниже ` +
+    `(кампания, вид, заголовки от ИИ). Видео будут появляться справа одно за другим, можно заниматься своими делами.`;
+}
 async function startAnalysis(url) {
+  const count = Math.max(4, Math.min(90, +$("#aiCount").value || 12));
+  const body = { url, count, streamer: camp($("#jCampaign").value).name };
+  if ($("#aiAuto").checked) body.auto = { ...styleFields(), min_score: +$("#aiMin").value };
   try {
-    await api("/api/analyze", { json: { url, count: 12, streamer: camp($("#jCampaign").value).name } });
+    await api("/api/analyze", { json: body });
   } catch (e) { return toast(e.message, true); }
   $("#vodList").innerHTML = "";
   $("#aiResult").classList.add("hidden");
@@ -395,7 +407,8 @@ async function pollAnalysis() {
     if (a.status === "done" && a.id && (!aiData || aiData.id !== a.id || a.id !== box.dataset.last)) {
       box.dataset.last = a.id;
       loadAnalysis(a.id);
-      toast("Моменты найдены");
+      toast(a.queued ? `Моменты найдены, в очереди ${a.queued} видео` : "Моменты найдены");
+      if (a.queued) refreshJobs();
     } else if (a.status === "error") toast(a.stage, true);
   }
 }
@@ -604,6 +617,7 @@ function fillSettings() {
   $("#sHl").value = "#" + s.highlight;
   $("#sPos").value = s.position_y;
   $("#sUpper").checked = s.uppercase;
+  fillGame(cfg.game || {});
   $("#encoder").value = cfg.encoder;
   $("#maxDur").value = cfg.max_duration;
   $("#minViews").value = cfg.min_views;
@@ -622,11 +636,51 @@ function readSettings() {
     words_per_line: +$("#sWords").value || 2, color: $("#sColor").value.slice(1).toUpperCase(),
     highlight: $("#sHl").value.slice(1).toUpperCase(), position_y: +$("#sPos").value, uppercase: $("#sUpper").checked,
   });
+  cfg.game = readGame();
   cfg.encoder = $("#encoder").value;
   cfg.max_duration = +$("#maxDur").value || 90;
   cfg.min_views = +$("#minViews").value || 0;
   cfg.campaign = $("#jCampaign").value;
 }
+// ---------- залипалка ----------
+const GAME_FIELDS = [["gRings", "rings", 8], ["gGap", "gap", 40], ["gSpin", "spin", 1], ["gGrav", "gravity", 1],
+  ["gBall", "ball_size", 1], ["gMax", "max_balls", 12]];
+function fillGame(g) {
+  GAME_FIELDS.forEach(([id, key, def]) => { $("#" + id).value = g[key] ?? def; $("#" + id).dispatchEvent(new Event("input")); });
+  $("#gTheme").value = g.theme || "random";
+  $("#gCaption").value = g.caption || "";
+}
+function readGame() {
+  const g = {};
+  GAME_FIELDS.forEach(([id, key]) => (g[key] = +$("#" + id).value));
+  g.theme = $("#gTheme").value;
+  g.caption = $("#gCaption").value.trim();
+  return g;
+}
+GAME_FIELDS.forEach(([id]) => ($("#" + id).oninput = () => ($("#" + id + "O").textContent = $("#" + id).value)));
+let gameSeed = 1;
+async function showGame() {
+  const btn = $("#gShow");
+  btn.disabled = true;
+  btn.innerHTML = `<span class="spin"></span>Рисую`;
+  try {
+    const r = await fetch("/api/game/preview", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ game: readGame(), seed: gameSeed++ }) });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || "Ошибка");
+    const v = $("#gPrev");
+    if (v.src) URL.revokeObjectURL(v.src);
+    v.src = URL.createObjectURL(await r.blob());
+    $("#gPrevHint").classList.add("hidden");
+  } catch (e) { toast(e.message, true); }
+  btn.disabled = false;
+  btn.textContent = "▶ Показать";
+}
+$("#gShow").onclick = showGame;
+$("#gRandom").onclick = async () => {
+  fillGame({ ...readGame(), ...(await api("/api/game/random")) });
+  showGame();
+};
+
 $("#saveSettings").onclick = async () => {
   readSettings();
   try {

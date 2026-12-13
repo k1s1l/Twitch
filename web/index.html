@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Clipper</title>
-<link rel="stylesheet" href="style.css?v=1.4">
+<link rel="stylesheet" href="style.css?v=1.5">
 </head>
 <body>
 <header>
-  <div class="logo">Clipper <span>Twitch → TikTok · v1.4</span></div>
+  <div class="logo">Clipper <span>Twitch → TikTok · v1.5</span></div>
   <div class="pills" id="pills"></div>
 </header>
 
@@ -64,6 +64,14 @@
         <input type="text" id="aiInput" placeholder="Ник стримера (zloyn) или ссылка на запись стрима">
         <button class="btn primary" id="aiFind">Найти</button>
       </div>
+      <div class="batch">
+        <label>Сколько моментов искать<input type="number" id="aiCount" min="4" max="90" value="12"></label>
+        <label class="check"><input type="checkbox" id="aiAuto"> Пакет: сразу сделать все видео</label>
+        <label id="aiMinBox" class="hidden">Только с оценкой от
+          <select id="aiMin"><option value="1">любой</option><option value="4">4+</option>
+            <option value="5" selected>5+</option><option value="6">6+</option><option value="7">7+</option></select></label>
+      </div>
+      <p class="hint hidden" id="aiAutoHint"></p>
       <p class="hint" id="aiKeyHint"></p>
       <div class="vods" id="vodList"></div>
 
@@ -188,6 +196,35 @@
         <label>Сдвиг игры по горизонтали <output id="cGameXO"></output><input type="range" id="cGameX" min="0" max="1" step="0.01"></label>
       </div>
 
+      <h3>Залипалка</h3>
+      <p class="hint">Игра снизу видео: шарики выбираются из вращающихся колец. Включается видом
+        «Стрим + залипалка», «Вебка + залипалка» или «Вебка + игра + залипалка».
+        В каждом ролике игра своя (цвета и кольца меняются), настройки ниже задают общий характер.</p>
+      <div class="game-row">
+        <div class="game-prev"><video id="gPrev" autoplay loop muted playsinline></video>
+          <span class="muted small" id="gPrevHint">нажми «Показать»</span></div>
+        <div class="game-form">
+          <div class="grid2">
+            <label>Колец <output id="gRingsO"></output><input type="range" id="gRings" min="3" max="16" step="1"></label>
+            <label>Ширина щели <output id="gGapO"></output><input type="range" id="gGap" min="20" max="80" step="1"></label>
+            <label>Скорость колец <output id="gSpinO"></output><input type="range" id="gSpin" min="0.3" max="2.5" step="0.05"></label>
+            <label>Гравитация <output id="gGravO"></output><input type="range" id="gGrav" min="0.3" max="2" step="0.05"></label>
+            <label>Размер шарика <output id="gBallO"></output><input type="range" id="gBall" min="0.6" max="2" step="0.05"></label>
+            <label>Макс. шариков <output id="gMaxO"></output><input type="range" id="gMax" min="1" max="30" step="1"></label>
+          </div>
+          <div class="grid2">
+            <label>Цвета
+              <select id="gTheme"><option value="random">каждый раз разные</option><option value="neon">неон</option>
+                <option value="rainbow">радуга</option><option value="mono">один цвет</option></select></label>
+            <label>Подпись под игрой<input type="text" id="gCaption" placeholder="например: Сколько выберется?"></label>
+          </div>
+          <div class="row">
+            <button class="btn" id="gRandom">🎲 Рандом</button>
+            <button class="btn" id="gShow">▶ Показать</button>
+          </div>
+        </div>
+      </div>
+
       <h3>Библиотека мемов</h3>
       <div class="memes" id="memeLib"></div>
 
@@ -254,6 +291,6 @@
 
 <input type="file" id="memeFile" accept="image/*,video/*" hidden>
 <div class="toast" id="toast"></div>
-<script src="app.js?v=1.4"></script>
+<script src="app.js?v=1.5"></script>
 </body>
 </html>

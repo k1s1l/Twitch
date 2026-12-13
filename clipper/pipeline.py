@@ -7,7 +7,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from clipper import overlays, render, subtitles, twitch
+from clipper import game, overlays, render, subtitles, twitch
 
 if getattr(sys, "frozen", False):
     # Собранная программа (Clipper.exe): встроенные файлы внутри, данные пользователя рядом с exe
@@ -228,8 +228,14 @@ def process(job: dict, cfg: dict, log=print) -> Path:
             if words:
                 subs = subtitles.write_ass(words, work / "subs.ass", sub_cfg)
         overlay = make_overlay(job, base_cfg, work / "overlay.png")
+        meme = meme_path(job.get("meme"))
+        if cfg["layout"] in render.GAME_LAYOUTS:
+            log("Рисую залипалку")
+            cfg["layout"] = render.GAME_LAYOUTS[cfg["layout"]]
+            meme = game.render_video(work / "game.mp4", media_duration(src), base_cfg, seed=_seed(job),
+                                     size=game_size(cfg))
         log("Рендер видео")
-        render.render(src, final, cfg, banner, subs, meme=meme_path(job.get("meme")), overlay=overlay)
+        render.render(src, final, cfg, banner, subs, meme=meme, overlay=overlay)
         text = description(job, base_cfg)
         (out_dir / f"{name}.txt").write_text(
             f"{text}\n\nИсточник: {job.get('source', '')}\n", encoding="utf-8")
@@ -257,8 +263,33 @@ def preview(job: dict, cfg: dict) -> bytes:
     banner = banner if (cfg["banner"].get("enabled", True) and banner.exists()) else None
     overlay = make_overlay(job, cfg, work / "overlay.png")
     out = work / "preview.jpg"
-    render.still(src, out, eff, at=at, banner=banner, meme=meme_path(job.get("meme")), overlay=overlay)
+    meme = meme_path(job.get("meme"))
+    if eff["layout"] in render.GAME_LAYOUTS:
+        eff["layout"] = render.GAME_LAYOUTS[eff["layout"]]
+        meme = game.render_still(work / "game.png", cfg, seed=_seed(job), size=game_size(eff))
+    render.still(src, out, eff, at=at, banner=banner, meme=meme, overlay=overlay)
     return out.read_bytes()
+
+
+def _seed(job: dict) -> int:
+    """У каждого ролика своя игра, но одна и та же при повторе и в предпросмотре."""
+    import zlib
+    return zlib.crc32(f"{job.get('url') or job.get('path')}|{job.get('start')}".encode())
+
+
+def game_size(cfg: dict) -> tuple[int, int]:
+    """Игра рисуется ровно под свою панель, чтобы кольца не обрезались."""
+    h = next((ph for kind, ph in render.panel_plan(cfg["layout"], cfg["split"]) if kind == "meme"), game.H)
+    return render.W, h
+
+
+def media_duration(src: Path) -> float:
+    out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0",
+                          str(src)], capture_output=True, text=True).stdout.strip()
+    try:
+        return max(1.0, float(out))
+    except ValueError:
+        return 60.0
 
 
 def frame_from(src: Path, at: float = 1.0) -> bytes:

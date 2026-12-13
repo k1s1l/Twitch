@@ -219,7 +219,9 @@ def analyze(url: str, api_key: str = "", count: int = 12, streamer: str = "", wo
     t0 = time.time()
     stage("Слушаю звук стрима", 0.02)
     db = loudness(info, on_progress=lambda f: stage("Слушаю звук стрима", 0.02 + f * 0.6))
-    cands = candidates(db, count=count)
+    # чем больше роликов просят, тем ближе друг к другу могут стоять моменты
+    gap = int(max(25, min(60, len(db) / max(1, count) * 0.7)))
+    cands = candidates(db, count=count, min_gap=gap)
     result = {
         "id": info["id"], "url": url, "title": info["title"], "channel": info["channel"],
         "duration": info["duration"], "created": time.time(), "ai": False, "moments": [],
@@ -243,9 +245,14 @@ def analyze(url: str, api_key: str = "", count: int = 12, streamer: str = "", wo
                 items.append(f"#{c['id']}: (не удалось распознать: {e})")
         stage("ИИ выбирает лучшие моменты", 0.92)
         try:
-            raw = llm.chat(api_key, PROMPT.format(streamer=streamer or info["channel"], title=info["title"],
-                                                  items="\n\n".join(items)))
-            data = llm.parse_json(raw)
+            data = {"moments": []}
+            chunk = 15  # по 15 моментов за раз: длинный стрим целиком не влезает в один запрос
+            for k in range(0, len(items), chunk):
+                stage(f"ИИ оценивает моменты {k + 1}–{min(len(items), k + chunk)} из {len(items)}",
+                      0.92 + 0.07 * k / len(items))
+                raw = llm.chat(api_key, PROMPT.format(streamer=streamer or info["channel"], title=info["title"],
+                                                      items="\n\n".join(items[k:k + chunk])))
+                data["moments"] += llm.parse_json(raw).get("moments", [])
             by_id = {c["id"]: c for c in cands}
             for m in data.get("moments", []):
                 c = by_id.get(int(m.get("id", -1)))

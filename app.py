@@ -35,7 +35,7 @@ from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from clipper import moments, overlays, pipeline, render, twitch
+from clipper import game, moments, overlays, pipeline, render, twitch
 
 ROOT = pipeline.ROOT
 WEB = pipeline.BUNDLE / "web"
@@ -44,7 +44,7 @@ JOBS_FILE = pipeline.OUTPUT / "jobs.json"
 ANALYSES = pipeline.OUTPUT / "analyses"
 PORT = int(os.environ.get("CLIPPER_PORT", "8765"))
 DESKTOP = False
-VERSION = "1.4"
+VERSION = "1.5"
 
 pipeline.ensure_user_files()
 for d in (pipeline.OUTPUT, UPLOADS, pipeline.MEMES, ANALYSES):
@@ -308,7 +308,7 @@ def vods(channel: str):
         raise HTTPException(400, f"Не удалось получить записи: {e}")
 
 
-def _run_analysis(url: str, count: int, streamer: str):
+def _run_analysis(url: str, count: int, streamer: str, auto: dict | None = None):
     def stage(text, frac):
         analysis.update({"stage": text, "progress": round(frac, 3)})
 
@@ -317,11 +317,31 @@ def _run_analysis(url: str, count: int, streamer: str):
                               workdir=pipeline.WORK / "analyze", on_stage=stage)
         res["streamer"] = streamer
         (ANALYSES / f"{res['id']}.json").write_text(json.dumps(res, ensure_ascii=False), encoding="utf-8")
-        analysis.update({"status": "done", "id": res["id"], "stage": "Готово", "progress": 1})
+        queued = _queue_batch(res, auto) if auto is not None else 0
+        analysis.update({"status": "done", "id": res["id"], "progress": 1, "queued": queued,
+                         "stage": f"Готово, в очереди {queued} видео" if auto is not None else "Готово"})
     except Exception as e:
         analysis.update({"status": "error", "stage": f"Ошибка: {e}"})
     finally:
         shutil.rmtree(pipeline.WORK / "analyze", ignore_errors=True)
+
+
+def _queue_batch(res: dict, style: dict) -> int:
+    """Пакетный режим: все найденные моменты сразу в очередь на сборку."""
+    min_score = int(style.get("min_score") or 1)
+    picked = [m for m in res["moments"] if m.get("score", 0) >= min_score]
+    picked.sort(key=lambda m: m["start"])  # по порядку стрима — удобнее заливать
+    n = 0
+    for m in picked:
+        item = {k: v for k, v in style.items() if k != "min_score"}
+        item.update({"kind": "url", "url": res["url"], "start": m["start"], "end": m["end"],
+                     "title": m.get("title") or "", "folder": res.get("channel") or "batch"})
+        try:
+            add_job(item)
+            n += 1
+        except Exception:
+            pass
+    return n
 
 
 @app.post("/api/analyze")
@@ -334,8 +354,9 @@ def start_analysis(body: dict):
             raise HTTPException(409, "Уже идёт анализ другого стрима, дождись окончания")
         analysis.clear()
         analysis.update({"status": "running", "url": url, "stage": "Запускаю", "progress": 0, "started": time.time()})
-    count = max(4, min(30, int(body.get("count") or 12)))
-    threading.Thread(target=_run_analysis, args=(url, count, body.get("streamer") or ""), daemon=True).start()
+    count = max(4, min(90, int(body.get("count") or 12)))
+    auto = body.get("auto") if isinstance(body.get("auto"), dict) else None
+    threading.Thread(target=_run_analysis, args=(url, count, body.get("streamer") or "", auto), daemon=True).start()
     return analysis
 
 
@@ -436,6 +457,23 @@ def preview(item: dict):
         raise HTTPException(400, f"Не получилось сделать предпросмотр: {e}")
 
 
+@app.post("/api/game/preview")
+def game_preview(body: dict):
+    """Короткое видео залипалки с настройками из формы (ещё не сохранёнными)."""
+    seed = int(body.get("seed") or 0) or None
+    dest = pipeline.WORK / "game_preview.mp4"
+    try:
+        game.render_video(dest, 6, {"game": body.get("game") or {}}, seed=seed, size=(540, 480))
+    except Exception as e:
+        raise HTTPException(400, f"Не получилось нарисовать игру: {e}")
+    return Response(dest.read_bytes(), media_type="video/mp4", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/game/random")
+def game_random():
+    return game.randomize()
+
+
 @app.post("/api/reveal")
 def reveal(body: dict):
     """Открывает папку и выделяет в ней готовое видео."""
@@ -496,6 +534,14 @@ def selftest() -> int:
         emoji = overlays.emoji_image("😭", 60)
         return "шрифт ok, эмодзи " + ("ok" if emoji is not None else "НЕТ (будут без эмодзи)")
     check("title", title)
+
+    def game_check():  # залипалка: рисуется и кодируется FFmpeg
+        out = pipeline.WORK / "selftest_game.mp4"
+        game.render_video(out, 1, None, seed=1, size=(270, 240))
+        size = out.stat().st_size
+        out.unlink()
+        return f"видео {size} байт"
+    check("game", game_check)
 
     def window():
         import webview  # noqa

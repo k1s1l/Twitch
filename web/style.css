@@ -204,3 +204,17 @@ details summary { cursor: pointer; font-weight: 600; }
 #aiHistory .hist { display: flex; justify-content: space-between; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 13px; cursor: pointer; }
 #aiHistory .hist:hover { color: var(--accent2); }
 .warnline { color: var(--warn); }
+
+/* пакетный режим */
+.batch { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: end; margin-top: 12px; }
+.batch label { margin: 0; }
+.batch input[type=number] { width: 90px; }
+.batch .check { padding-bottom: 8px; }
+
+/* залипалка */
+.game-row { display: grid; grid-template-columns: 220px 1fr; gap: 16px; align-items: start; }
+.game-prev { position: relative; aspect-ratio: 9 / 8; background: #0b0b12; border-radius: 10px; overflow: hidden;
+  display: grid; place-items: center; border: 1px solid var(--line, #2a2a35); }
+.game-prev video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.game-prev video:not([src]) { display: none; }
+@media (max-width: 700px) { .game-row { grid-template-columns: 1fr; } }

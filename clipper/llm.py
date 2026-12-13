@@ -1,9 +1,12 @@
 """Текстовый ИИ через Groq (тот же бесплатный ключ, что и для субтитров)."""
 import json
 import re
+import time
 from functools import lru_cache
 
 import requests
+
+from .subtitles import retry_delay
 
 BASE = "https://api.groq.com/openai/v1"
 # от лучшего к запасным: модели у Groq меняются, берём первую доступную
@@ -41,8 +44,12 @@ def chat(api_key: str, prompt: str, temperature: float = 0.4) -> str:
         "max_tokens": 4000,
         "response_format": {"type": "json_object"},
     }
-    r = requests.post(f"{BASE}/chat/completions", headers={"Authorization": f"Bearer {api_key}"},
-                      json=body, timeout=180)
+    for attempt in range(6):
+        r = requests.post(f"{BASE}/chat/completions", headers={"Authorization": f"Bearer {api_key}"},
+                          json=body, timeout=180)
+        if r.status_code != 429:
+            break
+        time.sleep(retry_delay(r, attempt))  # бесплатный лимит Groq: ждём и пробуем снова
     if r.status_code == 400 and "response_format" in r.text:  # модель без JSON-режима
         body.pop("response_format")
         r = requests.post(f"{BASE}/chat/completions", headers={"Authorization": f"Bearer {api_key}"},

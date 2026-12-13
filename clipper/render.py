@@ -6,6 +6,7 @@
   three     — вебка / игра / мем
   cam_meme  — вебка / мем
   meme      — весь кадр стрима / мем
+  game, cam_game, three_game — то же, но вместо мема залипалка (clipper/game.py)
 """
 import json
 import subprocess
@@ -21,7 +22,12 @@ LAYOUTS = {
     "three": "Вебка + игра + мем",
     "cam_meme": "Вебка + мем",
     "meme": "Стрим + мем",
+    "game": "Стрим + залипалка",
+    "cam_game": "Вебка + залипалка",
+    "three_game": "Вебка + игра + залипалка",
 }
+# раскладки с залипалкой: игра рисуется отдельно и подставляется вместо мема
+GAME_LAYOUTS = {"game": "meme", "cam_game": "cam_meme", "three_game": "three"}
 
 
 def probe_size(video: Path) -> tuple[int, int]:

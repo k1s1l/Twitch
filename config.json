@@ -97,5 +97,15 @@
       "blur_regions": []
     }
   },
-  "campaign": "zloy"
+  "campaign": "zloy",
+  "game": {
+    "rings": 5,
+    "gap": 37,
+    "spin": 0.6,
+    "gravity": 0.75,
+    "ball_size": 1.15,
+    "max_balls": 11,
+    "theme": "neon",
+    "caption": "Сколько выберется?"
+  }
 }

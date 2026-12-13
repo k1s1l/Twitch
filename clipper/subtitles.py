@@ -1,5 +1,6 @@
 """Транскрипция через Groq Whisper и генерация субтитров .ass с подсветкой текущего слова."""
 import subprocess
+import time
 from pathlib import Path
 
 import requests
@@ -16,21 +17,32 @@ def extract_audio(video: Path, out: Path) -> Path:
     return out
 
 
+def retry_delay(r, attempt: int) -> float:
+    try:
+        return min(60.0, float(r.headers.get("retry-after", "")) + 1)
+    except ValueError:
+        return min(60.0, 5.0 * (attempt + 1))
+
+
 def transcribe(audio: Path, api_key: str, language: str = "ru") -> list[dict]:
     """Возвращает список слов: [{"word": str, "start": float, "end": float}, ...]."""
-    with open(audio, "rb") as f:
-        r = requests.post(
-            GROQ_URL,
-            headers={"Authorization": f"Bearer {api_key}"},
-            files={"file": (audio.name, f, "audio/mpeg")},
-            data={
-                "model": "whisper-large-v3-turbo",
-                "language": language,
-                "response_format": "verbose_json",
-                "timestamp_granularities[]": "word",
-            },
-            timeout=300,
-        )
+    for attempt in range(6):
+        with open(audio, "rb") as f:
+            r = requests.post(
+                GROQ_URL,
+                headers={"Authorization": f"Bearer {api_key}"},
+                files={"file": (audio.name, f, "audio/mpeg")},
+                data={
+                    "model": "whisper-large-v3-turbo",
+                    "language": language,
+                    "response_format": "verbose_json",
+                    "timestamp_granularities[]": "word",
+                },
+                timeout=300,
+            )
+        if r.status_code != 429:
+            break
+        time.sleep(retry_delay(r, attempt))  # бесплатный лимит Groq: ждём и пробуем снова
     if r.status_code != 200:
         raise RuntimeError(f"Groq вернул {r.status_code}: {r.text[:300]}")
     words = r.json().get("words") or []
